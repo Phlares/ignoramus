@@ -47,3 +47,25 @@ jobs:
       - uses: Phlares/workflows/.github/actions/gate@6c97c1ba53681b3f07d3f59e3006450a52cbcebb # v1.11.0
         with:
           checks: test
+
+  # Not a required check: docs/decisions/0038.
+  mutants:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      IGNORARIUM_REQUIRE_LEVEL1: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # HEAD is the merge of the pull request into its base; HEAD^1 is the base.
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+      - run: sudo apt-get update && sudo apt-get install -y bubblewrap
+      # Ubuntu 24.04 blocks unprivileged user namespaces; the runner is thrown away.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: cargo install --locked cargo-mutants@27.1.0
+      - run: git diff HEAD^1 HEAD > "$RUNNER_TEMP/pr.diff"
+      - run: cargo mutants --in-diff "$RUNNER_TEMP/pr.diff"
