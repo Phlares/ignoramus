@@ -701,14 +701,17 @@ fn a_killed_box_takes_its_sandbox_with_it() {
         std::thread::sleep(Duration::from_millis(10));
     }
     // For the failure message: the row file as the dead box left it, and the stat of the
-    // pid this test took from its own read of the file.
+    // pid in it, which is the pid `end_orphan` judges.
     let left = std::fs::read_to_string(lab.home.study_dir("dead1").join("run/row.json"));
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"));
+    let stat = (left.as_ref().ok())
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+        .and_then(|file| file["pid"].as_u64())
+        .map(|left_pid| std::fs::read_to_string(format!("/proc/{left_pid}/stat")));
     let o = control::end_orphan(&lab.home, "dead1").unwrap().unwrap();
     assert_eq!(o.row, 0);
     assert_eq!(
         o.note, "row leader gone; group not killed",
-        "the test read pid {pid}, now with stat {stat:?}; the box left {left:?}"
+        "the box left {left:?}, whose pid now has stat {stat:?}; the test read pid {pid}"
     );
 }
 

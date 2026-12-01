@@ -1,8 +1,8 @@
 mod common;
 
 use common::{
-    Lab, PAYLOAD, boxed_study, events_of, indices, kill_box_at, kind_of, lab, lines_of, named,
-    plain, proc_state, register_study, rows_of, wait_for_row_file, with_payload,
+    KillOnDrop, Lab, PAYLOAD, boxed_study, events_of, indices, kill_box_at, kind_of, lab, lines_of,
+    named, plain, proc_state, register_study, row_file, rows_of, wait_for_row_file, with_payload,
 };
 use ignorarium::backend::level0::Level0;
 use ignorarium::backend::{Backend, Exit, Probe, RowJob, RowOutcome, Watch};
@@ -855,27 +855,55 @@ fn kill_the_box_at(lab: &Lab, id: &str, row: u64) -> Value {
 }
 
 #[test]
-fn the_wait_for_a_row_file_skips_one_whose_leader_is_reaped() {
-    let d = tempfile::TempDir::new().unwrap();
-    // A shell stands in for the box. It writes a row file that names a reaped process, then
-    // marks row 0 started. After 0.2 s it puts a row file in place that names the shell
-    // itself, which lives on as `sleep`.
-    let script = r#"cd "$1" && mkdir -p run/rows/0/out && cd run || exit 1
-true & wait $!
-printf '{"row":0,"pid":%s}' $! > row.json
-: > rows/0/out/started
-sleep 0.2
-printf '{"row":0,"pid":%s}' $$ > row.new && mv row.new row.json
-exec sleep 60"#;
-    let mut boxed = Command::new("sh")
-        .args(["-c", script, "sh"])
-        .arg(d.path())
-        .spawn()
-        .unwrap();
-    let file = wait_for_row_file(d.path(), 0);
-    boxed.kill().unwrap();
-    boxed.wait().unwrap();
-    assert_eq!(file["pid"], boxed.id());
+fn a_guarded_child_is_killed_and_reaped_when_its_guard_drops() {
+    let child = KillOnDrop(Command::new("sleep").arg("60").spawn().unwrap());
+    let pid = u64::from(child.id());
+    assert!(proc_state(pid).is_some());
+    drop(child);
+    assert_eq!(proc_state(pid), None);
+}
+
+#[test]
+fn a_row_file_counts_only_for_a_leader_with_the_start_time_it_records() {
+    let lab = lab();
+    let dir = lab.home.study_dir("rf");
+    let mark = dir.join("run/rows/0/out/started");
+    std::fs::create_dir_all(mark.parent().unwrap()).unwrap();
+    // `sleep` stands in for the row's leader; the box's own code writes its row file.
+    let leader = KillOnDrop(Command::new("sleep").arg("60").spawn().unwrap());
+    control::row_started(&lab.home, "rf", 0, "span", leader.id()).unwrap();
+    let path = dir.join("run/row.json");
+    let written: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let put = |f: &Value| std::fs::write(&path, f.to_string()).unwrap();
+    // No `started` mark yet.
+    assert_eq!(row_file(&dir, 0), None);
+    std::fs::write(&mark, "").unwrap();
+    assert_eq!(row_file(&dir, 0), Some(written.clone()));
+    // Another row with its own mark: the file names row 0.
+    std::fs::create_dir_all(dir.join("run/rows/1/out")).unwrap();
+    std::fs::write(dir.join("run/rows/1/out/started"), "").unwrap();
+    assert_eq!(row_file(&dir, 1), None);
+    // A reaped leader, as the self-test's bubblewrap is once the payload runs.
+    let mut gone = Command::new("true").spawn().unwrap();
+    gone.wait().unwrap();
+    let mut reaped = written.clone();
+    reaped["pid"] = json!(gone.id());
+    put(&reaped);
+    assert_eq!(row_file(&dir, 0), None);
+    // A reused pid: the process lives, with another start time.
+    let mut reused = written.clone();
+    reused["start"] = json!(written["start"].as_u64().unwrap() + 1);
+    put(&reused);
+    assert_eq!(row_file(&dir, 0), None);
+    // The wait looks again until the file counts. The outcome does not depend on the
+    // 50 ms: a wait that starts after them takes one look.
+    thread::scope(|s| {
+        s.spawn(|| {
+            thread::sleep(Duration::from_millis(50));
+            put(&written);
+        });
+        assert_eq!(wait_for_row_file(&dir, 0), written);
+    });
 }
 
 #[test]

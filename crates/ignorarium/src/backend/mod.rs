@@ -234,7 +234,8 @@ pub fn outcome(
 
 /// Run `cmd` (program, args, env and stdio already set) as its own process group leader and
 /// wait for it. Ends it at `job.wall_timeout` or when the watch says stop, kills the group,
-/// then reaps it. Returns how it ended and the CPU seconds it used.
+/// then reaps it. Returns how it ended and the CPU seconds it used. The watch hears `started`
+/// for the group and never `reaped`: the CPU seconds are in the result.
 pub fn supervise(mut cmd: Command, job: &RowJob, start: Instant, watch: &dyn Watch) -> Supervised {
     let prog = cmd.get_program().to_string_lossy().into_owned();
     let child = cmd.process_group(0).spawn();

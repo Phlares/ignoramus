@@ -383,36 +383,77 @@ pub fn in_child(name: &str, cwd: &Path, envs: &[(&str, &std::ffi::OsStr)]) -> bo
     out.status.success() && String::from_utf8_lossy(&out.stdout).contains(" 1 passed")
 }
 
-/// `/proc/<pid>/stat` state letter, or `None` once the process is reaped.
-pub fn proc_state(pid: u64) -> Option<char> {
+/// Field `n` of `/proc/<pid>/stat`, for `n` from 3; `None` once the process is reaped. The
+/// command name, field 2, may hold spaces and parentheses, so fields count from the last `)`.
+fn stat_field(pid: u64, n: usize) -> Option<String> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    stat.rsplit_once(')')?.1.trim_start().chars().next()
+    let field = stat
+        .rsplit_once(')')?
+        .1
+        .split_whitespace()
+        .nth(n.checked_sub(3)?)?;
+    Some(field.into())
 }
 
-/// Wait until row `row` has `started` in its output and the box's row file names that row
-/// with a leader the box has not reaped, then return the file. For rows at levels 0 and 1.
+/// `/proc/<pid>/stat` state letter, or `None` once the process is reaped.
+pub fn proc_state(pid: u64) -> Option<char> {
+    stat_field(pid, 3)?.chars().next()
+}
+
+/// A child process that is killed and reaped when this guard drops: it ends on every way
+/// out of a test, a panic included.
+pub struct KillOnDrop(pub std::process::Child);
+
+impl std::ops::Deref for KillOnDrop {
+    type Target = std::process::Child;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for KillOnDrop {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The box's row file, in one look: `Some` when row `row` has `started` in its output and
+/// the file names that row with a leader the box has not reaped. The leader is the process
+/// that has the file's pid and the start time the file records, as `end_orphan` judges it:
+/// a later process with the same pid does not count. For rows at levels 0 and 1.
 ///
 /// The box replaces the file for each process group an attempt at the row starts, after
 /// that group is running. At level 1 an attempt starts the self-test's bubblewrap, reaps it,
 /// then starts the payload's bubblewrap. So the file can name a reaped leader while the
 /// payload already runs. `started` is checked first: once it is there, the one leader of
 /// the attempt that is not reaped is the leader of the group that runs the payload.
+pub fn row_file(dir: &Path, row: u64) -> Option<serde_json::Value> {
+    if !dir.join(format!("run/rows/{row}/out/started")).exists() {
+        return None;
+    }
+    let bytes = std::fs::read(dir.join("run/row.json")).ok()?;
+    let f: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let start: u64 = stat_field(f["pid"].as_u64()?, 22)?.parse().ok()?;
+    (f["row"] == row && f["start"] == start).then_some(f)
+}
+
+/// Wait up to 20 s for `row_file`.
 pub fn wait_for_row_file(dir: &Path, row: u64) -> serde_json::Value {
     let t = std::time::Instant::now();
     loop {
-        let file = || -> Option<serde_json::Value> {
-            let bytes = std::fs::read(dir.join("run/row.json")).ok()?;
-            let f: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-            (f["row"] == row && proc_state(f["pid"].as_u64()?).is_some()).then_some(f)
-        };
-        if dir.join(format!("run/rows/{row}/out/started")).exists()
-            && let Some(f) = file()
-        {
+        if let Some(f) = row_file(dir, row) {
             return f;
         }
         assert!(
             t.elapsed() < std::time::Duration::from_secs(20),
-            "row {row}: no `started` mark, or no row file whose leader is in /proc"
+            "row {row}: no `started` mark, or no row file whose leader runs with its start time"
         );
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
@@ -432,7 +473,7 @@ pub fn boxed_study() -> Option<(Home, String)> {
 /// row `row` runs, and return that row's row file.
 pub fn kill_box_at(lab: &Lab, child: &str, id: &str, row: u64) -> serde_json::Value {
     use std::process::Stdio;
-    let mut boxed = std::process::Command::new(std::env::current_exe().unwrap())
+    let boxed = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", child, "--nocapture"])
         .env(BOX_HOME, &lab.home.root)
         .env(BOX_STUDY, id)
@@ -441,10 +482,9 @@ pub fn kill_box_at(lab: &Lab, child: &str, id: &str, row: u64) -> serde_json::Va
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    let file = wait_for_row_file(&lab.home.study_dir(id), row);
-    boxed.kill().unwrap();
-    boxed.wait().unwrap();
-    file
+    // The guard kills the box when the wait returns, and when it panics.
+    let _boxed = KillOnDrop(boxed);
+    wait_for_row_file(&lab.home.study_dir(id), row)
 }
 
 /// Write an executable file without this process holding a write descriptor to it.

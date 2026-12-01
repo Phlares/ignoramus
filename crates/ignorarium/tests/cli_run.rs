@@ -2,7 +2,7 @@
 //! so rows run in bubblewrap.
 mod common;
 use common::{
-    Lab, bin, bin_at, edited, fake_binary, kind_of, lab, no_level1, plain, reformat,
+    KillOnDrop, Lab, bin, bin_at, edited, fake_binary, kind_of, lab, no_level1, plain, reformat,
     register_study, rewrite_register, sign_session_start, status, text, wait_for_row_file,
     with_payload,
 };
@@ -503,9 +503,10 @@ printf '{"ppl": 1.5}' > "$IGNORARIUM_OUT/values.json"
 "#;
 
 /// `ignorarium run <id>` in the background, through `env` with `env_args`, which `env`
-/// applies before it runs the box in its own place (same process id).
-fn start_run(lab: &Lab, id: &str, env_args: &[&str]) -> std::process::Child {
-    std::process::Command::new("env")
+/// applies before it runs the box in its own place (same process id). The box is killed
+/// when the guard drops.
+fn start_run(lab: &Lab, id: &str, env_args: &[&str]) -> KillOnDrop {
+    let child = std::process::Command::new("env")
         .args(env_args)
         .arg(assert_cmd::cargo::cargo_bin("ignorarium"))
         .args(["run", id])
@@ -515,11 +516,12 @@ fn start_run(lab: &Lab, id: &str, env_args: &[&str]) -> std::process::Child {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .unwrap()
+        .unwrap();
+    KillOnDrop(child)
 }
 
 /// The box's exit status and stderr, or a panic when it runs on past 10 s.
-fn ended(mut child: std::process::Child) -> (std::process::ExitStatus, String) {
+fn ended(mut child: KillOnDrop) -> (std::process::ExitStatus, String) {
     let t = std::time::Instant::now();
     loop {
         if let Some(status) = child.try_wait().unwrap() {
@@ -527,11 +529,10 @@ fn ended(mut child: std::process::Child) -> (std::process::ExitStatus, String) {
             std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut stderr).unwrap();
             return (status, stderr);
         }
-        if t.elapsed() > Duration::from_secs(10) {
-            child.kill().unwrap();
-            child.wait().unwrap();
-            panic!("the box did not end");
-        }
+        assert!(
+            t.elapsed() <= Duration::from_secs(10),
+            "the box did not end"
+        );
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -617,10 +618,9 @@ fn sighup_kills_the_row_records_its_spend_and_pauses() {
 /// once row 0 runs.
 fn killed_in_row_0(lab: &Lab, id: &str) {
     let dir = with_payload(lab, id, SLEEPY_ROW_0);
-    let mut child = start_run(lab, id, &[]);
+    let child = start_run(lab, id, &[]);
     let row = wait_for_row_file(&dir, 0);
-    child.kill().unwrap();
-    child.wait().unwrap();
+    drop(child);
     // The row's group outlives its parent; end it.
     let group = format!("-{}", row["pgid"]);
     let _ = std::process::Command::new("kill")
@@ -925,11 +925,16 @@ fn two_sighups_in_a_row_still_end_in_one_pause() {
     a_signal_pauses_the_run("HUP", 2);
 }
 
-/// Row 0 marks itself started, then takes a second.
-const SLOW_ROW_0: &str = r#"#!/bin/sh
+/// Row 0 marks itself started, then runs until the test puts `go` beside the mark. It gives
+/// up after 2000 looks, 20 s or more, so a row that a failed test leaves behind ends.
+const HELD_ROW_0: &str = r#"#!/bin/sh
 if [ "$IGNORARIUM_ROW" = 0 ]; then
   echo started > "$IGNORARIUM_OUT/started"
-  sleep 1
+  looks=0
+  until [ -e "$IGNORARIUM_OUT/go" ] || [ "$looks" -ge 2000 ]; do
+    sleep 0.01
+    looks=$((looks + 1))
+  done
 fi
 printf '{"ppl": 1.5}' > "$IGNORARIUM_OUT/values.json"
 "#;
@@ -938,17 +943,15 @@ printf '{"ppl": 1.5}' > "$IGNORARIUM_OUT/values.json"
 fn a_box_started_with_sighup_ignored_runs_on_through_a_sighup() {
     let lab = lab();
     let id = "nohup";
-    let dir = with_payload(&lab, id, SLOW_ROW_0);
+    let dir = with_payload(&lab, id, HELD_ROW_0);
     // As `nohup` starts it.
-    let child = start_run(&lab, id, &["--ignore-signal=HUP"]);
-    // Only the mark matters here. Row 0 ends a second after it, and a wait for the row
-    // file of row 0 would fail once the row is over.
-    let t = std::time::Instant::now();
-    while !dir.join("run/rows/0/out/started").exists() {
-        assert!(t.elapsed() < Duration::from_secs(20), "row 0 never started");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    let mut child = start_run(&lab, id, &["--ignore-signal=HUP"]);
+    // Row 0 runs until `go`, so the signal reaches a box with a row in flight. A box that
+    // still runs after the signal was alive when the signal came.
+    wait_for_row_file(&dir, 0);
     send("HUP", child.id());
+    assert_eq!(child.try_wait().unwrap(), None, "the box ended early");
+    std::fs::write(dir.join("run/rows/0/out/go"), "").unwrap();
     let (code, stderr) = ended(child);
     assert_eq!(code.code(), Some(0), "{code:?} {stderr}");
     assert_eq!(kind_of(&lab, id, "row").len(), 6);
@@ -1424,12 +1427,12 @@ fn status_telemetry_works_while_a_run_holds_the_lock() {
     let lab = lab();
     let id = "tl";
     let dir = with_payload(&lab, id, SLEEPY_ROW_0);
-    let mut child = start_run(&lab, id, &[]);
+    let _run = start_run(&lab, id, &[]);
     wait_for_row_file(&dir, 0);
-    let a = bin(&lab).args(["status", id, "--telemetry"]).assert();
-    child.kill().unwrap();
-    child.wait().unwrap();
-    a.success();
+    bin(&lab)
+        .args(["status", id, "--telemetry"])
+        .assert()
+        .success();
 }
 
 #[test]
