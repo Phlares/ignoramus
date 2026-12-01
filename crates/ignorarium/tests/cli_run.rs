@@ -926,7 +926,8 @@ fn two_sighups_in_a_row_still_end_in_one_pause() {
 }
 
 /// Row 0 marks itself started, then runs until the test puts `go` beside the mark. It gives
-/// up after 2000 looks, 20 s or more, so a row that a failed test leaves behind ends.
+/// up after 2000 sleeps of 0.01 s, 20 s or more, so a row that a failed test leaves behind
+/// ends.
 const HELD_ROW_0: &str = r#"#!/bin/sh
 if [ "$IGNORARIUM_ROW" = 0 ]; then
   echo started > "$IGNORARIUM_OUT/started"
@@ -946,8 +947,9 @@ fn a_box_started_with_sighup_ignored_runs_on_through_a_sighup() {
     let dir = with_payload(&lab, id, HELD_ROW_0);
     // As `nohup` starts it.
     let mut child = start_run(&lab, id, &["--ignore-signal=HUP"]);
-    // Row 0 runs until `go`, so the signal reaches a box with a row in flight. A box that
-    // still runs after the signal was alive when the signal came.
+    // Row 0 runs until `go`, or until it gives up, so the signal reaches a box with row 0 in
+    // flight unless the test stalls that long. A box that still runs after the signal was
+    // alive when the signal came.
     wait_for_row_file(&dir, 0);
     send("HUP", child.id());
     assert_eq!(child.try_wait().unwrap(), None, "the box ended early");

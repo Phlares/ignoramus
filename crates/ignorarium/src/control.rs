@@ -203,10 +203,10 @@ pub struct RunLock {
     study_id: String,
 }
 
-/// How long a refused lock is retried. A child between fork and exec shares every open
-/// file, this lock included, for well under a millisecond. A holder that drops the lock
-/// frees it for that child too; a holder that ends without the drop (a kill, an abort)
-/// leaves it to the child until the exec.
+/// How long a refused lock is retried. In a process with threads, a child between fork and
+/// exec shares every open file, this lock included, for well under a millisecond. A holder
+/// that drops the lock frees it for that child too; a holder that ends without the drop (a
+/// kill, an abort) leaves it to the child until the exec.
 const LOCK_GRACE: Duration = Duration::from_millis(50);
 
 impl RunLock {

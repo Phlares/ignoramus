@@ -426,8 +426,9 @@ impl Drop for KillOnDrop {
 
 /// The box's row file, in one look: `Some` when row `row` has `started` in its output and
 /// the file names that row with a leader the box has not reaped. The leader is the process
-/// that has the file's pid and the start time the file records, as `end_orphan` judges it:
-/// a later process with the same pid does not count. For rows at levels 0 and 1.
+/// that has the file's pid and the start time the file records: a later process with the
+/// same pid does not count. `end_orphan` makes the same start-time comparison; it also
+/// compares the group id, which this does not. For rows at levels 0 and 1.
 ///
 /// The box replaces the file for each process group an attempt at the row starts, after
 /// that group is running. At level 1 an attempt starts the self-test's bubblewrap, reaps it,
