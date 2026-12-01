@@ -40,6 +40,9 @@ comment. Every comment emails everyone on the issue.
    ```
    When the checks have run, the last line is the result line. It starts
    with `gate: PASS` or `gate: FAIL`. Paste that line into the pull request.
+   CI also runs a job named `mutants`. It is not in that list, and a failed
+   `mutants` job does not block a merge: see
+   `docs/decisions/0038-mutation-job-on-changed-lines.md`.
 5. Fill in the pull request template. Pull requests are not the place to
    design a feature; that happens on the issue.
 
