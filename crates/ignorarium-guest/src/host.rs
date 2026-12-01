@@ -52,14 +52,13 @@ pub trait Watch {
     /// Called between the steps that build the disks and every `POLL` while the host waits
     /// on the VMM or the guest. `false` stops the row.
     fn tick(&self) -> bool;
-    /// A process now runs as the leader of its own process group, `pid`.
-    /// Called once for each such group. `run_row` here starts one, the VMM. The box's level 1
-    /// backend starts up to two for one attempt at a row: the self-test's bubblewrap, then
-    /// the payload's.
+    /// A process now runs as the leader of its own process group, `pid`. Called once for
+    /// each such group that a row starts. `run_row` here starts one, the VMM.
     fn started(&self, _pid: u32) {}
-    /// The VMM's group is killed and its leader reaped, after `cpu_seconds` of user and system
-    /// time: its threads and the children it reaped. `run_row` here calls it once for each
-    /// `started`, unless the reap fails; the box's level 0 and level 1 backends never call it.
+    /// The leader of a started group is reaped, after `cpu_seconds` of user and system time:
+    /// its threads and the children it reaped. `run_row` here kills the group first and calls
+    /// this once for each `started`, unless the reap fails. It calls it also when the group
+    /// kill failed. Code that runs a row and returns the CPU time itself need not call it.
     fn reaped(&self, _cpu_seconds: f64) {}
 }
 

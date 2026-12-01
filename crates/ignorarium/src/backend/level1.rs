@@ -411,7 +411,9 @@ impl Backend for Level1 {
 impl Level1 {
     /// Run `job`, its payload sandbox in the cgroup `leaf` makes, or in the box's own when it
     /// gives a reason. The self-test runs in the box's own: the leaf counts the payload's
-    /// sandbox only. A row that fails before its payload makes no leaf.
+    /// sandbox only. A row that fails before its payload makes no leaf. The watch hears
+    /// `started` for up to two process groups, one after the other: the self-test's
+    /// bubblewrap, then the payload's.
     pub fn run_in(
         &self,
         job: &RowJob,

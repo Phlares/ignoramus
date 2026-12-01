@@ -14,6 +14,7 @@ use crate::{done, spec, sys};
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::borrow::Borrow;
 use std::fmt;
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Read, Write};
@@ -130,7 +131,7 @@ impl ControlFile {
 
 /// Lock `file` exclusively until the guard drops. With `wait`, block until the lock is
 /// free; without it, return `None` while another open file holds the lock.
-fn hold(file: &File, wait: bool) -> io::Result<Option<Held<'_>>> {
+fn hold(file: &File, wait: bool) -> io::Result<Option<Held<&File>>> {
     if wait {
         file.lock()?;
     } else {
@@ -143,14 +144,15 @@ fn hold(file: &File, wait: bool) -> io::Result<Option<Held<'_>>> {
     Ok(Some(Held(file)))
 }
 
-struct Held<'a>(&'a File);
+/// A locked file, borrowed or owned; the lock ends when this drops.
+struct Held<F: Borrow<File>>(F);
 
-impl Drop for Held<'_> {
+impl<F: Borrow<File>> Drop for Held<F> {
     // Closing the file is not enough: a child forked by another thread shares this open
     // file until it execs. Unlock frees the lock for every copy; close frees it only at
     // the last copy.
     fn drop(&mut self) {
-        let _ = self.0.unlock();
+        let _ = self.0.borrow().unlock();
     }
 }
 
@@ -196,13 +198,15 @@ fn run_path(home: &Home, study_id: &str, name: &str, make: bool) -> io::Result<P
 /// Only its holder writes the study's stop trace and its `done` record, and a run holds it
 /// until both its `session.end` and its `done` are written.
 pub struct RunLock {
-    _file: File,
+    _held: Held<File>,
     home: Home,
     study_id: String,
 }
 
 /// How long a refused lock is retried. In a process with threads, a child between fork and
-/// exec shares every open file, this lock included, for well under a millisecond.
+/// exec shares every open file, this lock included, for well under a millisecond. A holder
+/// that drops the lock frees it for that child too; a holder that ends without the drop (a
+/// kill, an abort) leaves it to the child until the exec.
 const LOCK_GRACE: Duration = Duration::from_millis(50);
 
 impl RunLock {
@@ -214,7 +218,7 @@ impl RunLock {
             match file.try_lock() {
                 Ok(()) => {
                     return Ok(Some(RunLock {
-                        _file: file,
+                        _held: Held(file),
                         home: home.clone(),
                         study_id: study_id.into(),
                     }));
@@ -714,7 +718,20 @@ pub fn user_of(passwd: &str, uid: u32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{hold, open_log, stat_fields};
+    use super::{Home, RunLock, hold, open_log, run_is_live, stat_fields};
+
+    #[test]
+    fn a_dropped_run_lock_is_free_while_a_copy_of_its_file_lives() {
+        let d = tempfile::TempDir::new().unwrap();
+        let home = Home::open_at(d.path()).unwrap();
+        std::fs::create_dir_all(home.study_dir("s")).unwrap();
+        let lock = RunLock::try_take(&home, "s").unwrap().unwrap();
+        // As in the test below, `try_clone` stands in for a forked child.
+        let child = lock._held.0.try_clone().unwrap();
+        drop(lock);
+        assert!(!run_is_live(&home, "s").unwrap());
+        drop(child);
+    }
 
     #[test]
     fn a_held_lock_ends_with_its_guard_while_a_copy_of_the_file_lives() {
