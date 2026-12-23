@@ -1899,7 +1899,7 @@ fn check_shows_the_slot_and_level_the_stream_would_give() {
     let out = check_out(&home, &spec, 0);
     assert!(
         out.contains(
-            "\nstream: slot 1, level 0.005\nplan stream: slots left 10, reserved 0\nspec: "
+            "\nstream: slot 1, level 0.005\nplan stream: slots left 10, reserved 0\nbasis: 3 values, 0 none, 3 absent\nspec: "
         ),
         "{out}"
     );
@@ -3033,6 +3033,141 @@ fn seals_hold_the_stored_hash_and_signature_of_each_line() {
     }
     let none = ignorarium::records::seals(&dir.join("none"), &key);
     assert!(none.unwrap().is_empty());
+}
+
+// ---- basis ----
+
+/// `common::confirmatory` with a claim about a mean, so four values take a basis. Its pilot has
+/// not run in the box, so no simulation runs.
+fn mean(t: String) -> String {
+    common::confirmatory(t).replace(
+        "statistic = { quantile = 0.5 }",
+        "statistic = { mean = [-50.0, 50.0] }",
+    )
+}
+
+/// An entry of kind `kind` for each value of `mean`; `source` is TOML text between quotes.
+fn basis_toml(kind: &str, source: &str) -> String {
+    [
+        "question.hypotheses.H1.claim",
+        "question.hypotheses.H1.power_at",
+        "question.hypotheses.H1.statistic",
+        "design.power",
+    ]
+    .iter()
+    .map(|of| {
+        format!(
+            "\n[[basis]]\nof = \"{of}\"\nkind = \"{kind}\"\nsource = \"{source}\"\ndate = 2026-10-29\n"
+        )
+    })
+    .collect()
+}
+
+/// `check`, `check --json` and `review` of `mean` with `entries`, whatever their exit codes.
+fn basis_views(entries: &str) -> (Option<i32>, String, Value, String) {
+    let (_d, home, spec) = setup(|t| mean(t) + entries);
+    let text = bin(&home).arg("check").arg(&spec).assert();
+    let json = (bin(&home).arg("check").arg(&spec).arg("--json")).assert();
+    let page = bin(&home).arg("review").arg(&spec).assert();
+    let code = text.get_output().status.code();
+    (code, stdout(&text), json_out(&json), stdout(&page))
+}
+
+fn basis_warnings(v: &Value) -> usize {
+    let d = v["diagnostics"].as_array().unwrap();
+    d.iter().filter(|d| d["code"] == "W-BAS-001").count()
+}
+
+#[test]
+fn check_warns_and_counts_absent_and_none_apart() {
+    let none = basis_toml("none", "");
+    let argument = basis_toml("argument", "A reason.");
+    for (entries, warnings, line) in [
+        ("", 4, "basis: 4 values, 0 none, 4 absent"),
+        (none.as_str(), 4, "basis: 4 values, 4 none, 0 absent"),
+        (argument.as_str(), 0, "basis: 4 values, 0 none, 0 absent"),
+    ] {
+        let (_, text, v, _) = basis_views(entries);
+        assert_eq!(basis_warnings(&v), warnings, "{line}");
+        assert!(text.contains(&format!("\n{line}\nspec: ")), "{text}");
+    }
+}
+
+#[test]
+fn the_basis_changes_no_exit_code() {
+    let codes = [
+        String::new(),
+        basis_toml("none", ""),
+        basis_toml("argument", "A reason."),
+    ]
+    .map(|entries| basis_views(&entries).0);
+    assert_eq!(codes[0], codes[1]);
+    assert_eq!(codes[0], codes[2]);
+}
+
+#[test]
+fn check_json_holds_each_basis_as_written() {
+    let (_, _, v, _) = basis_views(&basis_toml("none", ""));
+    assert_eq!(v["basis"]["none"], 4);
+    assert_eq!(v["basis"]["absent"], 0);
+    assert_eq!(
+        v["basis"]["values"][0],
+        json!({
+            "path": "question.hypotheses.H1.claim",
+            "entry": { "kind": "none", "source": "", "date": "2026-10-29" },
+        })
+    );
+}
+
+#[test]
+fn an_exploratory_plan_lists_its_basis_and_prints_no_line() {
+    let (_d, home, spec) = setup(|t| t);
+    let out = check_out(&home, &spec, 0);
+    assert!(!out.contains("basis:"), "{out}");
+    let v = check_json(&home, &spec, 0);
+    assert_eq!(
+        v["basis"],
+        json!({ "none": 0, "absent": 1, "values": [{ "path": "design.power", "entry": null }] })
+    );
+    let page = stdout(&bin(&home).arg("review").arg(&spec).assert().code(0));
+    assert!(
+        page.contains("\n## Basis\n\n- design.power = 0.8: no basis\n"),
+        "{page}"
+    );
+}
+
+#[test]
+fn review_prints_each_basis_beside_its_value() {
+    let (_, _, _, page) = basis_views(&basis_toml("argument", "A reason."));
+    let line = "\n- question.hypotheses.H1.claim = below 0.0: argument, 2026-10-29. A reason.\n";
+    assert!(page.contains(line), "{page}");
+    let place = |title: &str| page.find(title).unwrap();
+    assert!(place("\n## Power\n") < place("\n## Basis\n"));
+    assert!(place("\n## Basis\n") < place("\n## Claim label\n"));
+    let (_, _, _, page) = basis_views(&basis_toml("none", ""));
+    let bare = "\n- question.hypotheses.H1.power_at = -20.0: none, 2026-10-29\n";
+    assert!(page.contains(bare), "{page}");
+}
+
+#[test]
+fn a_flagged_source_is_never_printed() {
+    let t = token();
+    let (_d, home, spec) = setup(|s| mean(s) + &basis_toml("argument", &format!("key {t}")));
+    for args in [vec!["check"], vec!["check", "--json"], vec!["review"]] {
+        let a = bin(&home).args(&args).arg(&spec).assert().code(1);
+        let out = stdout(&a);
+        assert!(!out.contains(&t), "{args:?}: {out}");
+        assert!(!stderr(&a).contains(&t), "{args:?}");
+        if args[0] == "review" {
+            assert!(out.contains("2026-10-29. (withheld: E-SEC-001)"), "{out}");
+        }
+    }
+}
+
+#[test]
+fn a_source_with_a_line_break_stays_on_one_line() {
+    let (_, _, _, page) = basis_views(&basis_toml("argument", "a\\nb"));
+    assert!(page.contains("2026-10-29. a\\nb\n"), "{page}");
 }
 
 #[test]
