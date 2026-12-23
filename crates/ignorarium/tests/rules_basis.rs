@@ -321,6 +321,11 @@ fn cases() -> Vec<(&'static str, Vec<Value>, Vec<&'static str>)> {
             vec![],
         ),
         (
+            "hypothesis is no id",
+            vec![having(lent("data", "my-pilot"), "hypothesis", json!(""))],
+            vec!["basis[0].hypothesis"],
+        ),
+        (
             "from is no study id",
             vec![lent("data", "My Pilot")],
             vec!["basis[0].from"],

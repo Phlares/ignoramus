@@ -740,8 +740,8 @@ target = [
 code = "E-BAS-001"
 severity = "error"
 problem = "A basis entry is not well formed."
-instruction = "Write each entry as the template shows. `of` names one value of this plan that takes a basis: question.hypotheses.<hypothesis id>.claim, .power_at or .statistic (a mean) of a hypothesis with a claim, or design.power. One entry per value. `kind` is published, data, argument or none. `source` may be empty for none only. `date` is a calendar date, for example 2026-01-31. `from` and `hypothesis` go together, with kind data only; `from` is a study id."
-why = "review prints each basis beside its value, and check counts them, for the person who approves the registration. An entry that names no value of the plan is printed nowhere, and a second entry for one value hides behind the first."
+instruction = "Write each entry as `templates/numeric-ablation.toml` shows. `of` names one value of this plan that takes a basis: question.hypotheses.<hypothesis id>.claim, .power_at or .statistic (a mean) of a hypothesis with a claim, or design.power. One entry per value. `kind` is published, data, argument or none. `source` may be empty for none only. `date` is a calendar date, for example 2026-01-31. `from` and `hypothesis` go together, with kind data only; `from` is a study id and `hypothesis` is a hypothesis id."
+why = "review prints each basis beside its value, and check counts the values whose basis is none or absent, for the person who approves the registration. An entry that names no value of the plan is printed nowhere, and a second entry for one value hides behind the first."
 sources = []
 target = [
   { path = "basis[*].of", check = "required" },
@@ -750,6 +750,7 @@ target = [
   { path = "basis", check = "unique", key = "of" },
   { path = "basis[*].kind", check = "enum", values = ["published", "data", "argument", "none"] },
   { path = "basis[*].from", check = "format", pattern = "^[a-z0-9]+(-[a-z0-9]+)*$" },
+  { path = "basis[*].hypothesis", check = "format", pattern = "^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$" },
   { path = "basis[*].of", check = "named:basis-entry" },
   { path = "basis[*].source", check = "named:basis-entry" },
   { path = "basis[*].date", check = "named:basis-entry" },
