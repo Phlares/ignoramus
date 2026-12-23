@@ -384,8 +384,25 @@ impl From<WriteOnceError> for ScheduleError {
     }
 }
 
-/// Write `dir/schedule.json` once. The same bytes again is `Ok`.
+/// Write `dir/schedule.json` once. The same bytes again is `Ok`. So is a file that differs
+/// only in `box_version`: it stays, and names the box that wrote it.
 pub fn write_once(dir: &Path, s: &Schedule) -> Result<(), ScheduleError> {
-    files::write_once(&dir.join("schedule.json"), &s.to_bytes()?, 0o644)?;
+    let file = dir.join("schedule.json");
+    match files::write_once(&file, &s.to_bytes()?, 0o644) {
+        Err(WriteOnceError::Differs) => {}
+        written => return Ok(written.map(|_| ())?),
+    }
+    let stored = std::fs::read(&file).map_err(ScheduleError::Io)?;
+    let box_version = serde_json::from_slice::<Value>(&stored)
+        .ok()
+        .and_then(|v| Some(v.get("box_version")?.as_str()?.to_string()))
+        .ok_or(ScheduleError::Differs)?;
+    let then = Schedule {
+        box_version,
+        ..s.clone()
+    };
+    if then.to_bytes()? != stored {
+        return Err(ScheduleError::Differs);
+    }
     Ok(())
 }

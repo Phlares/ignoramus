@@ -797,6 +797,49 @@ fn resume_with_box_changed_passes_the_gate() {
 }
 
 #[test]
+fn a_study_of_an_older_box_version_resumes() {
+    let lab = lab();
+    let id = "older";
+    // At level 0 the payload can see `go`.
+    std::fs::write(lab.home.root.join("machine.toml"), "max_level = 0\n").unwrap();
+    let go = lab.home.root.join("go");
+    let waits = format!(
+        "#!/bin/sh\n: > \"$IGNORARIUM_OUT/started\"\nwhile [ ! -e '{}' ]; do sleep 0.05; done\n\
+         printf '{{\"ppl\": 1.5}}' > \"$IGNORARIUM_OUT/values.json\"\n",
+        go.display()
+    );
+    let dir = with_payload(&lab, id, &waits);
+    let child = start_run(&lab, id, &[]);
+    wait_for_row_file(&dir, 0);
+    send("INT", child.id());
+    assert_eq!(ended(child).0.code(), Some(1));
+    std::fs::write(&go, "").unwrap();
+    // The older box's marks: its version in the schedule, its binary in the last session.
+    let version = |v: &str| format!("\"box_version\":\"{v}\"");
+    let file = dir.join("schedule.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let old = text.replace(&version(env!("CARGO_PKG_VERSION")), &version("0.0.0"));
+    assert_ne!(old, text);
+    std::fs::write(&file, &old).unwrap();
+    sign_session_start(&lab, id, &fake_binary('0'), None);
+    // The binary gate still refuses until the change is declared.
+    let a = bin_at(&lab, id).args(["run", id]).assert().code(1);
+    assert!(err(&a).contains("the box binary changed"), "{}", err(&a));
+    let rows = serde_json::from_str::<Value>(&text).unwrap()["rows"]
+        .as_array()
+        .unwrap()
+        .len();
+    let ran = || (0..rows).filter(|r| dir.join(format!("run/rows/{r}/out/values.json")).is_file());
+    assert_eq!(ran().count(), 0);
+    (bin_at(&lab, id).args(["resume", id, "--box-changed", "a new version"]))
+        .assert()
+        .code(0);
+    assert_eq!(ran().count(), rows);
+    assert_eq!(status(&lab, id)["state"], "done");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), old);
+}
+
+#[test]
 fn a_resume_the_gate_refuses_leaves_the_pause_pending() {
     let lab = lab();
     let id = "held";

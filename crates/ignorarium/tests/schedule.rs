@@ -354,6 +354,33 @@ fn schedule_write_once_refuses_a_different_schedule() {
 }
 
 #[test]
+fn a_schedule_of_another_box_version_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("schedule.json");
+    let mut old = sched(1);
+    old.box_version = "0.0.0".into();
+    schedule::write_once(dir.path(), &old).unwrap();
+    let before = std::fs::read(&file).unwrap();
+    schedule::write_once(dir.path(), &sched(1)).unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+    // Only the version may differ: not the rows, not the form, not a file with no version.
+    let spaced = String::from_utf8(before).unwrap().replace(':', ": ");
+    old.rows = sched(2).rows;
+    let rows = String::from_utf8(old.to_bytes().unwrap()).unwrap();
+    for other in [spaced.as_str(), rows.as_str(), "{}\n", "not JSON"] {
+        std::fs::write(&file, other).unwrap();
+        assert!(
+            matches!(
+                schedule::write_once(dir.path(), &sched(1)),
+                Err(ScheduleError::Differs)
+            ),
+            "{other}"
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), other);
+    }
+}
+
+#[test]
 fn schedule_file_is_canonical_json_with_one_trailing_lf() {
     let dir = tempfile::tempdir().unwrap();
     let s = sched(1);
