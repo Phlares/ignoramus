@@ -53,6 +53,11 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # cargo-mutants counts shards from 0.
+        shard: [0, 1, 2, 3]
     env:
       IGNORARIUM_REQUIRE_LEVEL1: "1"
     steps:
@@ -68,4 +73,4 @@ jobs:
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: cargo install --locked cargo-mutants@27.1.0
       - run: git diff HEAD^1 HEAD > "$RUNNER_TEMP/pr.diff"
-      - run: cargo mutants --in-diff "$RUNNER_TEMP/pr.diff"
+      - run: cargo mutants --in-diff "$RUNNER_TEMP/pr.diff" --shard ${{ matrix.shard }}/${{ strategy.job-total }}

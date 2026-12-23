@@ -2,6 +2,8 @@
 
 Date: 2026-12-01. Decided and built.
 
+Amended: 2026-12-23. The job runs as four shards. On #148 the single job reached its limit of 60 minutes and was cancelled, so its result was not complete. The shards test the same mutants as the single job, each mutant in one shard. The text about shards, about #148 and #150, and about the cancelled job is new; the other text was written for the single job.
+
 A test can pass whether the code under it is right or wrong. A mutation tool changes one piece of the code, for example it makes a function return `true`, and runs the tests on the changed code.
 
 Terms used here:
@@ -14,8 +16,9 @@ Terms used here:
 Decision:
 
 - **The job.** CI has a job, `mutants`. It runs on every pull request, with the stable toolchain and the setup steps of the `test` job. It runs `cargo mutants --in-diff` on the diff of the pull request, so it tests only the mutants that overlap the changed lines.
+- **The shards.** The job is a matrix of four. Each shard runs `cargo mutants` with `--shard k/4`, `k` from 0 to 3, on the same diff. Each shard repeats the setup steps, and each shard that holds a mutant repeats the run without a mutant. `fail-fast` is off, so a missed mutant in one shard does not stop the others.
 - **The diff.** The job checks out GitHub's merge commit for the pull request, two commits deep. The diff is `git diff HEAD^1 HEAD`, from the base to that merge (Evidence, the first run on a runner).
-- **Not required.** The job is not a required check, and it is not in `gate.toml`. It fails when a mutant is missed or a test run times out (Sources, "Exit codes"). It also fails when the tool exits with any other code than 0, when another step of the job fails, and at the job's limit of 60 minutes. Its log names each missed mutant. A failed `mutants` job does not block a merge.
+- **Not required.** The job is not a required check, and it is not in `gate.toml`. It fails when a mutant is missed or a test run times out (Sources, "Exit codes"). It also fails when the tool exits with any other code than 0, when another step of the job fails, and it is cancelled at its limit of 60 minutes. The limit holds for each shard, and the log of a shard names the missed mutants of that shard. A failed `mutants` job does not block a merge.
 - **Later.** Whether the job becomes a required check is a later decision. That decision needs the run times and the missed mutants of real pull requests.
 
 Why:
@@ -38,7 +41,7 @@ Limits:
 - The job tests the mutants of the changed lines only. An edit can also remove the test cover of a line it does not touch.
 - `--in-diff` reads only the code under test (Sources). A pull request that only deletes or weakens tests makes no mutant, and the job passes (Evidence, diffs with no mutant).
 - Half of the trial's mutants were unviable: 26 of 52. They cost 51 seconds of build time in all.
-- The mutation times come from a PC. The times of the `test` job come from a CI runner, so the two sets do not compare directly. The first pull request that changes Rust code under test gives the runner's time.
+- The times of the trial and the times behind the number of shards come from a PC. The times of the `test` job come from a CI runner, so the two sets do not compare directly. The runs with mutants on a runner so far are those of #148, #150 (Evidence) and #151 (5 mutants: 4 caught, 1 unviable).
 - For each mutant the tool runs the tests of the mutant's package only. A test of another package that would catch the mutant does not run.
 - The job runs under the stable toolchain only.
 
@@ -50,6 +53,9 @@ Evidence:
 - **Diffs with no mutant.** Each run exited with 0. The `ci.yml` run took 2 seconds and the test-file run 1 second. On a diff that changed only `ci.yml`, the tool printed `Diff changes no Rust source files`. On an empty diff it printed `Diff file is empty`. On a diff that changed only two test files of #141, it printed `No mutants to filter`. A listing on a diff that changed only one line of a `#[cfg(test)]` block in a source file printed `No mutants to filter` and no mutant.
 - **The install.** `cargo install --locked cargo-mutants@27.1.0` took 54 seconds on the same PC, held to 4 cores.
 - **The first run on a runner.** The job ran on #145, which changes no Rust file. It took 1 minute 8 seconds, and the install took 49 seconds of that. The checkout step printed `HEAD is now at cbfdd38 Merge 5de1e45512cb590ac1fb1d59d852936a8aae5d5e into e77ee734ed3d85df6eab3bd9d10fea78d9fd7387`. Commit `cbfdd38` has two parents: the first is `e77ee73`, the base, and the second is `5de1e45`, the head of the pull request. The tool printed `Diff changes no Rust source files`, and the job passed.
+- **The first two runs with mutants on a runner.** The job of #150 tested 10 mutants (4 caught, 6 unviable) and took 10 minutes 43 seconds. The job of #148 found 74 mutants. Its run without a mutant took 76 seconds to build and 180 seconds to test. The job was cancelled at 60 minutes. Its log names no missed mutant and does not say how many mutants it tested.
+- **The number of shards.** On the diff of #148, `cargo mutants --list --shard k/4` printed 19, 19, 19 and 17 mutants. Together they are the 74 mutants of the list without `--shard`, and no mutant is in two shards. On a PC, held to 4 cores, 55 of the 74 took 76 seconds each on average. With that average for the other 19, the longest of three shards takes 40 minutes for its mutants, and the longest of four takes 28. The setup steps and the run without a mutant come on top, about 6 minutes on a runner. We take four, to leave room for a slower runner and a larger diff.
+- **A shard with no mutant.** On a diff filtered to two mutants, shards 2 and 3 of four held none. Each printed `No mutants found under the active filters`, did not run the tests, and exited with 0 after 3 seconds.
 - **The `test` job, for scale.** In the CI run on `ed7d2c2`, the `test` check with its build took 3 minutes 52 seconds under stable and 6 minutes 2 seconds under 1.89.
 
 What failure this prevents: a pull request that merges a changed line whose behaviour no test checks, with no sign of it, because every test passes. The job shows the line before the merge; it does not block the merge. Observed: the missed mutant of the trial is in code that #141 merged.
@@ -57,7 +63,8 @@ What failure this prevents: a pull request that merges a changed line whose beha
 Constants:
 
 - `cargo-mutants` = 27.1.0 (`ci.yml`, job `mutants`). Basis: the newest release on 2026-12-01, and the version of the trial. Rule for change: a pull request moves the version, and this record gets an Amended line. The counts of the trial are those of 27.1.0.
-- `timeout-minutes` = 60 (`ci.yml`, job `mutants`). Basis: on a PC the trial took 32 minutes for 52 mutants. On a CI runner the install took 49 seconds. Rule for change: when the job of a pull request reaches the limit. The limit then goes up, or the run is split over several jobs with `--shard` (Sources), and this record gets an Amended line.
+- `timeout-minutes` = 60 (`ci.yml`, job `mutants`). Basis: on a PC the trial took 32 minutes for 52 mutants. On a CI runner the install took 49 seconds. Rule for change: when a shard reaches the limit. The limit then goes up, or the matrix gets more shards (Sources, "Sharding"), and this record gets an Amended line.
+- Shards = 4 (`ci.yml`, job `mutants`, the `matrix`). Basis: Evidence, the number of shards. Rule for change: the rule of `timeout-minutes`.
 
 Sources:
 
