@@ -141,6 +141,7 @@ const NAMED: &[(&str, NamedFn)] = &[
     ("hypothesis-shape", hypothesis_shape),
     ("hypothesis-strata", hypothesis_strata),
     ("basis-stated", basis_stated),
+    ("basis-entry", basis_entry),
     ("alpha-shares", alpha_shares),
     ("budget-present", budget_present),
     ("route-valid", route_valid),
@@ -241,6 +242,19 @@ fn children<'a>(spec: &'a Value, pattern: &str) -> Vec<(String, &'a Value, Optio
     parents
         .into_iter()
         .map(|(p, el)| (join(&p, leaf), el, el.get(leaf)))
+        .collect()
+}
+
+/// One hit per leaf of `children`, present or not, that satisfies `bad` with its parent.
+fn flag_child(
+    spec: &Value,
+    pattern: &str,
+    bad: impl Fn(&Value, Option<&Value>) -> bool,
+) -> Vec<Hit> {
+    children(spec, pattern)
+        .into_iter()
+        .filter(|(_, parent, leaf)| bad(parent, *leaf))
+        .map(|(p, _, _)| hit(p))
         .collect()
 }
 
@@ -2964,13 +2978,7 @@ fn mean_range(statistic: &Value) -> Shape<Option<(f64, f64)>> {
 /// - `<h>.statistic`: absent with a claim; or not one of `mean [lo, hi]` with lo < hi or
 ///   `quantile q` with 0 < q < 1. A statistic without a claim is checked too.
 fn hypothesis_shape(spec: &Value, _: &CheckCtx, pat: &str) -> Vec<Hit> {
-    let at = |keep: &dyn Fn(&Value, Option<&Value>) -> bool| -> Vec<Hit> {
-        children(spec, pat)
-            .into_iter()
-            .filter(|(_, h, v)| keep(h, *v))
-            .map(|(p, _, _)| hit(p))
-            .collect()
-    };
+    let at = |bad: &dyn Fn(&Value, Option<&Value>) -> bool| flag_child(spec, pat, bad);
     match pat.rsplit_once('.').map_or(pat, |(_, leaf)| leaf) {
         "outcome" if list(spec, "outcomes").is_some() => {
             let outcomes = texts(spec, "outcomes[*].id");
@@ -3157,6 +3165,46 @@ fn basis_stated(spec: &Value, _: &CheckCtx, pat: &str) -> Vec<Hit> {
             Some(at(&b.at, detail))
         })
         .collect()
+}
+
+/// A key of an entry that is not well formed; the generic targets of the rule judge the rest.
+/// The entry's own text is never printed.
+fn basis_entry(spec: &Value, _: &CheckCtx, pat: &str) -> Vec<Hit> {
+    fn kind(e: &Value) -> Option<&str> {
+        e.get("kind")?.as_str()
+    }
+    // `from` and `hypothesis` each need the kind `data` and the other.
+    let lent = |other: &str| {
+        flag_child(spec, pat, |e, v| {
+            v.is_some() && (kind(e).is_some_and(|k| k != "data") || e.get(other).is_none())
+        })
+    };
+    match pat.rsplit_once('.').map_or(pat, |(_, leaf)| leaf) {
+        "of" => {
+            let taken: Vec<String> = basis_values(spec).into_iter().map(|b| b.of).collect();
+            let detail = format!("This plan takes a basis for: {}.", taken.join(", "));
+            flag(spec, pat, |v| {
+                v.as_str().is_some_and(|of| !taken.iter().any(|t| t == of))
+            })
+            .into_iter()
+            .map(|h| at(&h.path, detail.clone()))
+            .collect()
+        }
+        "source" => flag_child(spec, pat, |e, v| {
+            let blank = v.is_none_or(|v| v.as_str().is_some_and(|s| s.trim().is_empty()));
+            blank && matches!(kind(e), Some("published" | "data" | "argument"))
+        }),
+        "date" => flag(spec, pat, |v| v.as_str().is_some_and(|d| !is_date(d))),
+        "from" => lent("hypothesis"),
+        "hypothesis" => lent("from"),
+        _ => vec![],
+    }
+}
+
+/// A calendar date with no time, as the TOML reader reads one.
+fn is_date(text: &str) -> bool {
+    (text.parse::<toml::value::Datetime>())
+        .is_ok_and(|d| d.date.is_some() && d.time.is_none() && d.offset.is_none())
 }
 
 // ---- scope ----

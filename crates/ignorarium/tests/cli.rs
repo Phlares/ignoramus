@@ -3034,3 +3034,14 @@ fn seals_hold_the_stored_hash_and_signature_of_each_line() {
     let none = ignorarium::records::seals(&dir.join("none"), &key);
     assert!(none.unwrap().is_empty());
 }
+
+#[test]
+fn an_ill_formed_entry_fails_the_check() {
+    let (_dir, home, spec) = setup(|t| {
+        format!(
+            "{t}\n[[basis]]\nof = \"design.powr\"\nkind = \"argument\"\nsource = \"A reason.\"\ndate = 2026-10-29\n"
+        )
+    });
+    let a = bin(&home).arg("check").arg(&spec).assert().code(1);
+    assert!(stdout(&a).contains("error[E-BAS-001]"), "{}", stdout(&a));
+}

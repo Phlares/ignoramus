@@ -2851,6 +2851,7 @@ fn the_named_rules_are_the_expected_set_and_rows_cover_the_pure_ones() {
         "E-HSH-002",
         "E-SEC-001",
         "W-BAS-001",
+        "E-BAS-001",
         "E-UNT-001",
         "E-UNT-002",
         "E-SEL-001",
@@ -2889,6 +2890,7 @@ fn the_named_rules_are_the_expected_set_and_rows_cover_the_pure_ones() {
             !matches!(
                 c.as_str(),
                 "W-BAS-001"
+                    | "E-BAS-001"
                     | "E-CNF-005"
                     | "E-CNF-007"
                     | "E-HSH-001"

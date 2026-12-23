@@ -2,6 +2,7 @@
 mod common;
 
 use ignorarium::rules::{self, CheckCtx};
+use ignorarium::spec::model::Spec;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -204,4 +205,209 @@ fn an_id_the_secret_scan_flags_gives_no_path_and_is_not_printed() {
     assert_eq!(ofs(&p), [POWER]);
     let w = found(&p, "W-BAS-001");
     assert!(w.iter().all(|(_, problem)| !problem.contains(&id)), "{w:?}");
+}
+
+fn without(mut e: Value, key: &str) -> Value {
+    e.as_object_mut().unwrap().remove(key);
+    e
+}
+fn having(mut e: Value, key: &str, v: Value) -> Value {
+    e[key] = v;
+    e
+}
+/// An entry for `design.power` of kind `kind`, with `from` and `hypothesis`.
+fn lent(kind: &str, from: &str) -> Value {
+    having(
+        having(entry(POWER, kind), "from", json!(from)),
+        "hypothesis",
+        json!("H1"),
+    )
+}
+
+/// `(what, entries, the E-BAS-001 paths)`.
+fn cases() -> Vec<(&'static str, Vec<Value>, Vec<&'static str>)> {
+    let arg = || entry(POWER, "argument");
+    vec![
+        ("well formed", vec![arg()], vec![]),
+        (
+            "each kind",
+            vec![
+                entry(CLAIM, "published"),
+                entry(AT, "data"),
+                entry(RANGE, "argument"),
+                entry(POWER, "none"),
+            ],
+            vec![],
+        ),
+        (
+            "no such path",
+            vec![entry("design.powr", "argument")],
+            vec!["basis[0].of"],
+        ),
+        (
+            "an index path",
+            vec![entry("question.hypotheses[0].claim", "argument")],
+            vec!["basis[0].of"],
+        ),
+        (
+            "two for one value",
+            vec![arg(), entry(POWER, "none")],
+            vec!["basis[1].of"],
+        ),
+        ("no of", vec![without(arg(), "of")], vec!["basis[0].of"]),
+        (
+            "no kind",
+            vec![without(arg(), "kind")],
+            vec!["basis[0].kind"],
+        ),
+        (
+            "a kind outside the list",
+            vec![having(arg(), "kind", json!("guess"))],
+            vec!["basis[0].kind"],
+        ),
+        (
+            "a blank source",
+            vec![having(arg(), "source", json!(" "))],
+            vec!["basis[0].source"],
+        ),
+        (
+            "no source",
+            vec![without(arg(), "source")],
+            vec!["basis[0].source"],
+        ),
+        (
+            "none with no source",
+            vec![without(entry(POWER, "none"), "source")],
+            vec![],
+        ),
+        (
+            "no date",
+            vec![without(arg(), "date")],
+            vec!["basis[0].date"],
+        ),
+        (
+            "a date with a time",
+            vec![having(arg(), "date", json!("2026-10-29T07:32:00"))],
+            vec!["basis[0].date"],
+        ),
+        (
+            "30 February",
+            vec![having(arg(), "date", json!("2026-02-30"))],
+            vec!["basis[0].date"],
+        ),
+        (
+            "a date in words",
+            vec![having(arg(), "date", json!("29 October 2026"))],
+            vec!["basis[0].date"],
+        ),
+        (
+            "from and hypothesis beside argument",
+            vec![lent("argument", "my-pilot")],
+            vec!["basis[0].from", "basis[0].hypothesis"],
+        ),
+        (
+            "from alone",
+            vec![without(lent("data", "my-pilot"), "hypothesis")],
+            vec!["basis[0].from"],
+        ),
+        (
+            "hypothesis alone",
+            vec![without(lent("data", "my-pilot"), "from")],
+            vec!["basis[0].hypothesis"],
+        ),
+        (
+            "from and hypothesis with data",
+            vec![lent("data", "my-pilot")],
+            vec![],
+        ),
+        (
+            "from is no study id",
+            vec![lent("data", "My Pilot")],
+            vec!["basis[0].from"],
+        ),
+    ]
+}
+
+#[test]
+fn an_entry_that_is_not_well_formed_is_an_error() {
+    for (what, entries, want) in cases() {
+        let mut got: Vec<String> = found(&with(plan(), entries), "E-BAS-001")
+            .into_iter()
+            .map(|(p, _)| p)
+            .collect();
+        got.sort();
+        assert_eq!(got, want, "{what}");
+    }
+}
+
+#[test]
+fn the_error_names_the_paths_the_plan_takes_and_not_the_entry() {
+    let got = found(
+        &with(plan(), vec![entry("sk-not-a-path", "argument")]),
+        "E-BAS-001",
+    );
+    assert_eq!(
+        got[0].1,
+        format!(
+            "A basis entry is not well formed. This plan takes a basis for: {CLAIM}, {AT}, {RANGE}, {POWER}."
+        )
+    );
+}
+#[test]
+fn a_from_that_names_an_unfinished_study_is_no_fault_and_not_pending() {
+    // The empty box holds no study `my-pilot` (spec 6.3, third point).
+    let spec = with(plan(), vec![lent("data", "my-pilot")]);
+    assert_eq!(found(&spec, "E-BAS-001"), []);
+    assert!(
+        found(&spec, "W-REF-001")
+            .iter()
+            .all(|(path, _)| !path.starts_with("basis"))
+    );
+}
+
+#[test]
+fn an_entry_for_a_hypothesis_with_no_claim_names_no_value() {
+    let mut d = with(plan(), vec![entry(CLAIM, "argument")]);
+    d["study"]["mode"] = json!("exploratory");
+    assert_eq!(found(&d, "E-BAS-001"), []);
+    d["question"]["hypotheses"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("claim");
+    assert_eq!(found(&d, "E-BAS-001").len(), 1);
+}
+
+#[test]
+fn a_kind_of_the_wrong_type_is_the_type_rules_fault_only() {
+    let mut x = entry(POWER, "argument");
+    x["kind"] = json!(3);
+    let spec = with(plan(), vec![x]);
+    assert_eq!(found(&spec, "E-BAS-001"), []);
+    assert_eq!(found(&spec, "E-TYP-001").len(), 1);
+}
+
+#[test]
+fn a_plan_whose_entries_pass_the_rules_fits_the_model() {
+    let data = having(lent("data", "my-pilot"), "of", json!(CLAIM));
+    let spec = with(
+        plan(),
+        vec![
+            data,
+            entry(AT, "published"),
+            entry(RANGE, "argument"),
+            entry(POWER, "none"),
+        ],
+    );
+    assert_eq!(found(&spec, "E-BAS-001"), []);
+    assert_eq!(Spec::from_value(&spec).unwrap().basis.len(), 4);
+}
+
+#[test]
+fn an_entry_for_a_power_the_default_fills_is_well_formed() {
+    let mut p = plan();
+    p["design"].as_object_mut().unwrap().remove("power");
+    assert_eq!(
+        found(&with(p, vec![entry(POWER, "argument")]), "E-BAS-001"),
+        []
+    );
 }
