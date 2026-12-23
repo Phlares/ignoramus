@@ -8,10 +8,10 @@ The first release.
 
 What it does:
 
-- `check` tests an experiment plan against the rules and prints its cost. A plan with an error cannot be registered.
-- `review` prints the plan as one page for a person. `register` asks a person to approve the plan, then records the plan in a signed log.
+- `check` tests an experiment plan against the rules. A plan with no error gets a cost estimate; a plan with an error cannot be registered.
+- `review` prints the plan as one page for a person. `register` asks at a terminal for the first 8 characters of the plan's hash, then records the plan in a signed log.
 - `run` runs the rows at isolation level 0, 1 or 2: a plain process, a sandbox, or a virtual machine per row.
-- `verify` checks the signed records. `report` prints the verdicts, or writes a card with `--card`.
+- `verify` checks the signed plan logs and, with `--study`, one study's records. `report` prints the verdicts, or writes a card with `--card --out <folder>`.
 - `ignorarium guide` prints the steps in order.
 
 Numbers a script or a later version can rely on:
@@ -22,6 +22,6 @@ Numbers a script or a later version can rely on:
 
 Where it ran: the table in the [README](https://github.com/Phlares/ignoramus/blob/v0.1.0/README.md#supported-systems).
 
-Not in this version: bundle, publish and replay ([#89](https://github.com/Phlares/ignoramus/issues/89)).
+No command yet: bundle, publish and replay ([#89](https://github.com/Phlares/ignoramus/issues/89)).
 
 The Git tag is `v0.1.0`. The files and the records say `0.1.0`, because Cargo versions have no `v`.

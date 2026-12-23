@@ -86,7 +86,7 @@ Before a run at level 2, also import the environment image into it with `ignorar
 Notes:
 
 - Run `run` from inside the study folder. The box reads the inputs from the folder that holds `ignorarium.toml`.
-- `register` needs a terminal. It prints the spec hash and waits for you to type its first 8 characters. A script or pipe cannot approve a plan.
+- `register` needs a terminal. It prints the spec hash and waits for you to type its first 8 characters. It refuses input from a pipe or a file. It cannot tell a person from a program that types at a terminal.
 - Until the pilot has finished, `check` on `spec/litmus.toml` exits 3: its estimates wait on the pilot.
 - Both specs set `test_log = true`. Their plan leaves and stream slot go to the test log, so the litmus never spends real data or a real stream slot.
 - A new seed gives fresh data. The same seed writes the same bytes again, the payload aside. A replay needs a new box home, since the box refuses a study id it already holds.
