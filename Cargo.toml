@@ -2,6 +2,9 @@
 resolver = "3"
 members = ["crates/ignorarium", "crates/evidence", "crates/ignorarium-guest", "crates/bundle", "crates/deposit", "crates/litmus"]
 
+[workspace.package]
+version = "0.1.0"
+
 # The power gate simulates thousands of replicates on every check; an unoptimized build
 # makes each check, and the test suite, many times slower.
 [profile.dev.package.evidence]
