@@ -797,6 +797,32 @@ fn resume_with_box_changed_passes_the_gate() {
 }
 
 #[test]
+fn a_study_of_an_older_box_version_resumes() {
+    let lab = lab();
+    let id = "older";
+    plain(&lab, id);
+    bin_at(&lab, id).args(["run", id]).assert().code(0);
+    // What an older box leaves when it stops early: its version in the schedule, its binary
+    // in the last session, and no `done` record.
+    let dir = lab.home.study_dir(id);
+    common::drop_last_record(&dir);
+    let version = |v: &str| format!("\"box_version\":\"{v}\"");
+    let file = dir.join("schedule.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let old = text.replace(&version(env!("CARGO_PKG_VERSION")), &version("0.0.0"));
+    assert_ne!(old, text);
+    std::fs::write(&file, &old).unwrap();
+    sign_session_start(&lab, id, &fake_binary('0'), None);
+    // The binary gate still refuses until the change is declared.
+    let a = bin_at(&lab, id).args(["run", id]).assert().code(1);
+    assert!(err(&a).contains("the box binary changed"), "{}", err(&a));
+    (bin_at(&lab, id).args(["resume", id, "--box-changed", "a new version"]))
+        .assert()
+        .code(0);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), old);
+}
+
+#[test]
 fn a_resume_the_gate_refuses_leaves_the_pause_pending() {
     let lab = lab();
     let id = "held";
