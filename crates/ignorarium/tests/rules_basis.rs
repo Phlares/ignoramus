@@ -411,3 +411,18 @@ fn an_entry_for_a_power_the_default_fills_is_well_formed() {
         []
     );
 }
+
+#[test]
+fn the_template_entry_passes_when_its_comment_marks_go() {
+    let text = std::fs::read_to_string("../../templates/numeric-ablation.toml").unwrap();
+    let on = ["[[basis]]", "of = ", "kind = ", "source = \"why", "date = "]
+        .iter()
+        .fold(common::with_claim(text.clone()), |t, k| {
+            t.replace(&format!("# {k}"), k)
+        });
+    assert_ne!(on, common::with_claim(text));
+    let spec = ignorarium::spec::parse(on.as_bytes()).unwrap().value;
+    assert_eq!(spec["basis"].as_array().unwrap().len(), 1);
+    assert_eq!(found(&spec, "E-BAS-001"), []);
+    assert_eq!(found(&spec, "E-KEY-001"), []);
+}
