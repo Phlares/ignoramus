@@ -37,7 +37,7 @@ Contributions: see [CONTRIBUTING.md](CONTRIBUTING.md). PRs are invite-only for n
 
 `ran` means that the [litmus](examples/litmus/README.md), a small study with known answers, gave the expected verdicts there. The level 2 runs used the image `busybox@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4`.
 
-Every level needs Linux on x86-64 or aarch64; aarch64 is not tested. Before levels 1 and 2, run `ignorarium probe`: until then the box runs level 0 only.
+Levels 0 and 1 need Linux on x86-64 or aarch64. Level 2 needs x86-64, because the pinned guest kernel is an x86-64 build. aarch64 is not tested. Before levels 1 and 2, run `ignorarium probe`: until then the box runs level 0 only.
 
 - Level 0 runs each row as a plain process and needs nothing beyond that.
 - Level 1 runs each row in a sandbox. It needs Linux 5.11 or later and bubblewrap 0.8 or later, and the host must let bubblewrap start a sandbox. On WSL2, no enabled handler whose name starts with `WSLInterop` may have the `F` flag.
