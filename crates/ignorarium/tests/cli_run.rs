@@ -2629,6 +2629,25 @@ fn a_study_verb_has_these_codes_on_a_torn_log_and_on_a_bad_hash() {
 }
 
 #[test]
+fn a_run_that_cannot_read_the_log_it_registered_in_is_a_fault() {
+    for verb in ["run", "resume"] {
+        let lab = lab();
+        plain(&lab, "s1");
+        let log = lab.home.root.join(register_of(&lab, "s1").log);
+        let leaves = log.join("leaves.jsonl");
+        let bytes = std::fs::read(&leaves).unwrap();
+        std::fs::write(&leaves, &bytes[..bytes.len() - 10]).unwrap();
+        let a = bin_at(&lab, "s1").args([verb, "s1"]).assert();
+        let said = err(&a);
+        assert_eq!(a.get_output().status.code(), Some(2), "{verb}: {said}");
+        assert!(
+            said.contains("does not end with a whole line"),
+            "{verb}: {said}"
+        );
+    }
+}
+
+#[test]
 fn a_done_study_of_a_newer_format_gets_the_format_message() {
     let lab = lab();
     let dir = plain(&lab, "ended");

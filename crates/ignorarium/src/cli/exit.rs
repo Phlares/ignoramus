@@ -44,7 +44,7 @@ impl Code {
     pub const fn meaning(self) -> &'static str {
         match self {
             Code::Done => {
-                "The verb did its work. For `check` and `review`: the plan has no error and no value is pending. For `verify`: every check passed, or, without `--study`, the home holds no key and no plan or test log entry."
+                "The verb did its work. For `check` and `review`: the plan has no error and no value of the plan is pending. For `verify`: every check passed, or, without `--study`, the home holds no key and no plan or test log entry."
             }
             Code::Refused => {
                 "The box did the work and the answer is no. Examples: `check` found an error in the plan; the study is not registered, not finished, paused or stopped; a check of `verify` failed, other than that of the study's log."
@@ -53,7 +53,7 @@ impl Code {
                 "The box could not do the work. Examples: a command line it cannot parse; a file or key it cannot read or write; the log of the study a verb names, when it fails verification. The notes below name some exceptions."
             }
             Code::Pending => {
-                "Only `check` and `review`: the plan has no error, and at least one value waits on a study that has not finished."
+                "Only `check` and `review`: the plan has no error, and at least one value of the plan waits on a study that has not finished."
             }
             Code::SelftestFailed => "Only `dev selftest`: a check of the sandbox failed.",
         }
@@ -91,6 +91,8 @@ pub fn page() -> String {
          longer holds the verdict that the replication names.\n\
          - `check`, `review`, `register` and `report` exit 2 when they find a study of a newer \
          record format in the box home.\n\
+         - A family member's value that waits is the warning `W-FAM-001` of the root's `check` \
+         and `review`. It does not change their code.\n\
          - `verify` exits 1 when it cannot read or verify the plan log or the test log. When \
          the study's log fails verification it exits 2, whatever else fails. With no box key, \
          `verify --study` cannot check the log and exits 1.\n\

@@ -74,10 +74,9 @@ pub fn go(
     }
 }
 
-/// A store or I/O fault is exit 2; anything else is a refusal.
 fn run_error(e: RunError) -> CliError {
     match e {
-        RunError::Io(_) | RunError::Records(_) => CliError::usage(e.to_string()),
+        RunError::Io(_) | RunError::Records(_) | RunError::Log(_) => CliError::usage(e.to_string()),
         e => CliError::refuse(e.to_string()),
     }
 }
