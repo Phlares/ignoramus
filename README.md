@@ -31,8 +31,8 @@ Contributions: see [CONTRIBUTING.md](CONTRIBUTING.md). PRs are invite-only for n
 
 | System | Level 0 | Level 1 | Level 2 |
 |---|---|---|---|
-| Linux with KVM (Ubuntu 26.04, x86-64) | ran (2026-12-23, [`07648db`](https://github.com/Phlares/ignoramus/commit/07648db0f557d16f6ce8b73b800be8117abc92d2)) | ran (2026-12-23, [`07648db`](https://github.com/Phlares/ignoramus/commit/07648db0f557d16f6ce8b73b800be8117abc92d2)) | ran (2026-12-23, [`07648db`](https://github.com/Phlares/ignoramus/commit/07648db0f557d16f6ce8b73b800be8117abc92d2)) |
-| WSL2 (Ubuntu 24.04, x86-64) | ran (2026-12-23, [`07648db`](https://github.com/Phlares/ignoramus/commit/07648db0f557d16f6ce8b73b800be8117abc92d2)) | ran (2026-12-23, [`07648db`](https://github.com/Phlares/ignoramus/commit/07648db0f557d16f6ce8b73b800be8117abc92d2)) | ran (2026-12-23, [`07648db`](https://github.com/Phlares/ignoramus/commit/07648db0f557d16f6ce8b73b800be8117abc92d2)) |
+| Linux with KVM (Ubuntu 26.04, x86-64) | ran (2026-12-23, [`62bde6e`](https://github.com/Phlares/ignoramus/commit/62bde6e7504edaf2d5d9478f8b52fefe88252883)) | ran (2026-12-23, [`62bde6e`](https://github.com/Phlares/ignoramus/commit/62bde6e7504edaf2d5d9478f8b52fefe88252883)) | ran (2026-12-23, [`62bde6e`](https://github.com/Phlares/ignoramus/commit/62bde6e7504edaf2d5d9478f8b52fefe88252883)) |
+| WSL2 (Ubuntu 24.04, x86-64) | ran (2026-12-23, [`62bde6e`](https://github.com/Phlares/ignoramus/commit/62bde6e7504edaf2d5d9478f8b52fefe88252883)) | ran (2026-12-23, [`62bde6e`](https://github.com/Phlares/ignoramus/commit/62bde6e7504edaf2d5d9478f8b52fefe88252883)) | ran (2026-12-23, [`62bde6e`](https://github.com/Phlares/ignoramus/commit/62bde6e7504edaf2d5d9478f8b52fefe88252883)) |
 | Linux without KVM | not tested | not tested | cannot run: needs KVM |
 
 `ran` means that the [litmus](examples/litmus/README.md), a small study with known answers, gave the expected verdicts there. The level 2 runs used the image `busybox@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4`.
