@@ -21,6 +21,8 @@ For scripts: the exit codes are in [docs/exit-codes.md](docs/exit-codes.md), and
 Planned: bundle, publish and replay.
 [#89](https://github.com/Phlares/ignoramus/issues/89) tracks them.
 
+To cite ignorarium, use [CITATION.cff](CITATION.cff).
+
 License: Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
 Contributions: see [CONTRIBUTING.md](CONTRIBUTING.md). PRs are invite-only for now.

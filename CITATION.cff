@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "If you use ignorarium, please cite it using these metadata."
+title: "ignorarium"
+type: software
+authors:
+  - name: "Phlares"
+version: "0.1.0"
+date-released: "2026-12-24"
+license: Apache-2.0
+repository-code: "https://github.com/Phlares/ignoramus"
+url: "https://github.com/Phlares/ignoramus"
