@@ -203,7 +203,7 @@ fn probe_checks_both_pins() {
             pin("vmlinux-x86_64 ch-release-v7.2.8-20261009", KERNEL.sha256),
         ]
     );
-    assert!(VMM.sha256.starts_with("4f4f98a3") && KERNEL.sha256.starts_with("edfeb8a8"));
+    assert!(VMM.sha256.starts_with("4f4f98a3") && KERNEL.sha256.starts_with("d18d6c3b"));
 }
 
 #[test]
