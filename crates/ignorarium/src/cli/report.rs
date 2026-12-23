@@ -64,7 +64,7 @@ fn report_with<T>(
     })
     .map_err(|e| match e {
         Stop::Verb(e) => e,
-        Stop::Log(RecordError::Log(v)) => CliError::refuse(format!("cannot report {id}: {v}")),
+        Stop::Log(RecordError::Log(v)) => CliError::usage(format!("cannot report {id}: {v}")),
         Stop::Log(e) => CliError::usage(format!("cannot report {id}: {e}")),
     })?;
     let opened = appended

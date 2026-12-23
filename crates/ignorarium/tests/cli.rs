@@ -1226,7 +1226,7 @@ fn verify_study_fails_on_a_tampered_record() {
     let a = bin(&home)
         .args(["verify", "--study", "my-study"])
         .assert()
-        .code(1);
+        .code(2);
     assert!(stderr(&a).contains("my-study"), "{}", stderr(&a));
 }
 
@@ -1336,6 +1336,28 @@ fn verify_reports_every_failure_even_for_an_unknown_study() {
         .code(1);
     let err = stderr(&a);
     assert!(err.contains("planlog") && err.contains("nope"), "{err}");
+}
+
+#[test]
+fn verify_names_a_broken_study_log_beside_another_failure() {
+    let (_d, home, _) = registered();
+    for (log, from, to) in [
+        ("planlog/leaves.jsonl", "signal", "signaL"),
+        ("studies/my-study/records.jsonl", "register", "regista"),
+    ] {
+        let p = home.join(log);
+        let text = std::fs::read_to_string(&p).unwrap();
+        std::fs::write(&p, text.replace(from, to)).unwrap();
+    }
+    let a = bin(&home)
+        .args(["verify", "--study", "my-study"])
+        .assert()
+        .code(2);
+    let err = stderr(&a);
+    assert!(
+        err.contains("planlog: ") && err.contains("study my-study: record 0"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -2734,7 +2756,7 @@ fn verify_with_a_public_key_fails_on_a_changed_record() {
     let log = away.join("records.jsonl");
     let text = std::fs::read_to_string(&log).unwrap();
     std::fs::write(&log, text.replacen("register", "regista", 1)).unwrap();
-    let a = verify_away(&away, "key.txt").code(1);
+    let a = verify_away(&away, "key.txt").code(2);
     assert!(stderr(&a).contains("record 0"), "{}", stderr(&a));
     assert!(!away.join("absent").exists());
 }
@@ -2746,7 +2768,7 @@ fn verify_with_another_labs_key_names_the_signature() {
     let other = common::lab();
     common::plain(&other, "o1");
     std::fs::write(away.join("other.txt"), public_hex(&other)).unwrap();
-    let a = verify_away(&away, "other.txt").code(1);
+    let a = verify_away(&away, "other.txt").code(2);
     assert!(stderr(&a).contains("signature"), "{}", stderr(&a));
 }
 

@@ -2142,7 +2142,7 @@ fn a_broken_stream_log_refuses_the_report() {
     bin(&lab)
         .args(["report", "told"])
         .assert()
-        .code(1)
+        .code(2)
         .stderr(predicates::str::starts_with("error: cannot report "));
     assert_eq!(std::fs::read(&log).unwrap(), before);
 }
@@ -2572,12 +2572,12 @@ fn verify_says_format_0_for_an_old_register() {
 fn study_verbs(id: &str) -> [(Vec<&str>, i32); 8] {
     [
         (vec!["status", id], 2),
-        (vec!["report", id], 1),
+        (vec!["report", id], 2),
         (vec!["run", id], 2),
         (vec!["resume", id], 2),
         (vec!["stop", id, "--reason", "x"], 2),
         (vec!["pause", id], 2),
-        (vec!["verify", "--study", id], 1),
+        (vec!["verify", "--study", id], 2),
         (vec!["stamp", id, "--request"], 2),
     ]
 }
@@ -2715,8 +2715,8 @@ fn verify_by_public_key_refuses_a_newer_format() {
         .arg(&public)
         .arg("--records")
         .arg(&log)
-        .assert();
-    assert_ne!(a.get_output().status.code(), Some(0));
+        .assert()
+        .code(2);
     assert!(err(&a).contains("format 2"), "{}", err(&a));
 }
 
@@ -2730,7 +2730,7 @@ fn a_newer_study_in_the_home_stops_the_verbs_that_read_every_study() {
     for verb in ["check", "review"] {
         let a = bin(&lab).arg(verb).arg(&spec).assert();
         let said = err(&a);
-        assert_ne!(a.get_output().status.code(), Some(0), "{verb}: {said}");
+        assert_eq!(a.get_output().status.code(), Some(2), "{verb}: {said}");
         assert!(
             said.contains("study old: ") && said.contains("format 2"),
             "{verb}: {said}"
@@ -2741,6 +2741,7 @@ fn a_newer_study_in_the_home_stops_the_verbs_that_read_every_study() {
     let mut typed = std::io::Cursor::new(Vec::new());
     let refused = ignorarium::cli::register::run(&spec, &lab.home, &mut typed, &mut out, true)
         .expect_err("register refuses");
+    assert_eq!(refused.code, 2, "{}", refused.msg);
     assert!(
         refused.msg.contains("study old: ") && refused.msg.contains("format 2"),
         "{}",

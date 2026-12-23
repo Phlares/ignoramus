@@ -62,7 +62,7 @@ fn report_refuses_while_the_home_holds_a_study_of_a_newer_format() {
     plant(&lab.home, "s1", &finished_study(&three(), &[]));
     plain(&lab, "old");
     common::reformat(&lab, "old", Some(2));
-    let a = bin(&lab).args(["report", "s1"]).assert().failure();
+    let a = bin(&lab).args(["report", "s1"]).assert().code(2);
     let said = stderr_of(&a);
     assert!(
         said.contains("study old: ") && said.contains("format 2"),
@@ -79,7 +79,7 @@ fn report_of_a_family_root_refuses_while_the_home_holds_a_study_of_a_newer_forma
     plant(&lab.home, "root", &bodies);
     plain(&lab, "old");
     common::reformat(&lab, "old", Some(2));
-    let a = bin(&lab).args(["report", "root"]).assert().failure();
+    let a = bin(&lab).args(["report", "root"]).assert().code(2);
     let said = stderr_of(&a);
     assert!(
         said.contains("study old: ") && said.contains("format 2"),
@@ -200,8 +200,8 @@ fn log_path(lab: &Lab, id: &str) -> std::path::PathBuf {
     lab.home.study_dir(id).join("records.jsonl")
 }
 
-fn refused(lab: &Lab, id: &str, said: &[&str]) {
-    let a = bin(lab).args(["report", id]).assert().code(1);
+fn refused(lab: &Lab, id: &str, code: i32, said: &[&str]) {
+    let a = bin(lab).args(["report", id]).assert().code(code);
     let err = String::from_utf8_lossy(&a.get_output().stderr).into_owned();
     for s in said {
         assert!(err.contains(s), "missing {s:?} in {err}");
@@ -251,6 +251,7 @@ fn a_tampered_record_refuses_the_report() {
     refused(
         &lab,
         "s1",
+        2,
         &["cannot report s1: record ", "hash does not match"],
     );
     assert_eq!(std::fs::read(&path).unwrap(), before);
@@ -268,6 +269,7 @@ fn a_cut_last_line_refuses_the_report() {
     refused(
         &lab,
         "s1",
+        2,
         &[&format!("line {lines} is not a whole record")],
     );
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
@@ -291,6 +293,7 @@ fn an_unfinished_study_refuses_blind_or_not() {
         refused(
             &lab,
             id,
+            1,
             &[&format!(
                 "study {id} is not finished; status shows its progress"
             )],
@@ -336,6 +339,7 @@ fn a_stopped_study_refuses_with_its_reason() {
     refused(
         &lab,
         "s1",
+        1,
         &["study s1 is stopped: budget; it has no report"],
     );
 }
@@ -355,8 +359,8 @@ fn an_old_analysis_record_reports_without_counts() {
 #[test]
 fn no_study_and_not_registered_refuse() {
     let lab = lab();
-    refused(&lab, "Bad_Id", &["is not a study id"]);
-    refused(&lab, "ghost", &["is not registered"]);
+    refused(&lab, "Bad_Id", 1, &["is not a study id"]);
+    refused(&lab, "ghost", 1, &["is not registered"]);
 }
 
 #[test]

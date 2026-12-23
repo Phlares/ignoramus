@@ -1862,6 +1862,25 @@ fn the_card_prints_the_pair() {
 }
 
 #[test]
+fn an_original_with_a_torn_log_or_without_its_verdict_has_no_card() {
+    let lab = common::lab();
+    replication_card(&lab, "pass", &"cd".repeat(32), &SAME);
+    let log = lab.home.study_dir("orig").join("records.jsonl");
+    let bytes = std::fs::read(&log).unwrap();
+    let register = bytes.split_inclusive(|b| *b == b'\n').next().unwrap();
+    for (left, code, said) in [
+        (&bytes[..bytes.len() - 10], 2, "is not a whole record"),
+        (register, 1, "study orig holds no verdict record"),
+        (&[][..], 1, "study orig holds no records"),
+    ] {
+        std::fs::write(&log, left).unwrap();
+        let e = build_in(&lab, ID, None).unwrap_err();
+        assert_eq!(e.code, code, "{}", e.msg);
+        assert!(e.msg.contains(said), "{}", e.msg);
+    }
+}
+
+#[test]
 fn an_older_log_reads_as_not_recorded() {
     let lab = lab();
     plant(&lab.home, ID, &bodies(&lab, MEAN, rows_on_level_2()));
