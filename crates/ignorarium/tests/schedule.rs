@@ -698,10 +698,8 @@ fn rechecks_never_copy_a_reserve_row() {
 
 #[test]
 fn a_schedule_without_reserve_keeps_its_bytes() {
-    let rows = rows_of(&three_units());
-    let bytes = Schedule::new(&hash(), rows).to_bytes().unwrap();
     assert_eq!(
-        ignorarium::canon::sha256_hex(&bytes),
+        pinned_hash(rows_of(&three_units())),
         "f9ddb14692d56ddc21aed6c98f95690313b3dd8805a93c710ac4bee780b461d4"
     );
 }
@@ -751,8 +749,15 @@ fn a_text_that_reads_as_a_number_is_its_own_child() {
 
 /// The hash of the schedule bytes of `s` from its own clusters.
 fn schedule_hash(s: &Spec, rechecks: bool) -> String {
-    let rows = schedule::rows(s, &hash(), rechecks).unwrap();
-    ignorarium::canon::sha256_hex(&Schedule::new(&hash(), rows).to_bytes().unwrap())
+    pinned_hash(schedule::rows(s, &hash(), rechecks).unwrap())
+}
+
+/// The hash of `rows` as box 0.0.1 wrote them: the file names the box version, and the pinned
+/// hashes are of that box's files.
+fn pinned_hash(rows: Vec<Row>) -> String {
+    let mut s = Schedule::new(&hash(), rows);
+    s.box_version = "0.0.1".into();
+    ignorarium::canon::sha256_hex(&s.to_bytes().unwrap())
 }
 
 #[test]

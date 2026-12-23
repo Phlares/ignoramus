@@ -163,7 +163,7 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
 name = "bundle"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "hex",
  "serde",
@@ -299,7 +299,7 @@ checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
 name = "deposit"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bundle",
  "digest-io",
@@ -407,7 +407,7 @@ dependencies = [
 
 [[package]]
 name = "evidence"
-version = "0.0.1"
+version = "0.1.0"
 
 [[package]]
 name = "fancy-regex"
@@ -550,7 +550,7 @@ dependencies = [
 
 [[package]]
 name = "ignorarium"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -578,7 +578,7 @@ dependencies = [
 
 [[package]]
 name = "ignorarium-guest"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "digest-io",
  "hex",
@@ -690,7 +690,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "litmus"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "hex",
  "ignorarium",
