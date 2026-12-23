@@ -722,6 +722,21 @@ target = [
 ]
 
 [[rule]]
+code = "W-BAS-001"
+severity = "warning"
+problem = "A design value has no basis, or its basis is none."
+instruction = "Add a `[[basis]]` entry for the value, or change its kind: `of` is the value's path (question.hypotheses.<hypothesis id>.claim, .power_at or .statistic, or design.power), `kind` is published, data or argument, `source` says what the kind names, and `date` is the day the value was set. A value with no reason on file keeps kind none: the warning stays, check keeps its exit code and register does not refuse."
+why = "A value's origin does not change the test. It changes what a pass means: a reader cannot judge a margin, an assumed true value, a power target or a range without it. The warning is a flag and not a refusal, because a refused none invites an invented basis. See docs/decisions/0030-basis-and-consequence.md."
+sources = ["https://eprints.whiterose.ac.uk/id/eprint/128599/8/Justify%20Your%20Alpha.pdf", "https://www.ema.europa.eu/en/documents/scientific-guideline/ich-e-9-statistical-principles-clinical-trials-step-5_en.pdf"]
+when = { mode = "confirmatory" }
+target = [
+  { path = "question.hypotheses[*].claim", check = "named:basis-stated" },
+  { path = "question.hypotheses[*].power_at", check = "named:basis-stated" },
+  { path = "question.hypotheses[*].statistic", check = "named:basis-stated" },
+  { path = "design.power", check = "named:basis-stated" },
+]
+
+[[rule]]
 code = "E-CNF-007"
 severity = "error"
 problem = "A confirmation or reserve input holds the selection data of a study that a param takes its condition from."

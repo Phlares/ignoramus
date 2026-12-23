@@ -468,5 +468,10 @@ fn a_basis_list_fits_the_model() {
     assert_eq!(spec.basis[0].kind, BasisKind::None);
     assert_eq!(spec.basis[0].source, "");
     assert_eq!(spec.basis[1].from.as_deref(), Some("my-pilot"));
-    assert!(Spec::from_value(&template_value()).unwrap().basis.is_empty());
+    assert!(
+        Spec::from_value(&template_value())
+            .unwrap()
+            .basis
+            .is_empty()
+    );
 }

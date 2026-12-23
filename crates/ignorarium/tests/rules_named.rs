@@ -61,8 +61,14 @@ fn with_box(dir: &Path, b: common::Studies) -> CheckCtx {
     }
 }
 
+/// `d` without W-BAS-001: the tests of this file are about the other rules, and its plans
+/// state no basis.
+fn quiet(d: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    d.into_iter().filter(|x| x.code != "W-BAS-001").collect()
+}
+
 fn named(spec: &Value, dir: &Path) -> Vec<Diagnostic> {
-    rules::check_named(spec, v0(), &ctx(dir))
+    quiet(rules::check_named(spec, v0(), &ctx(dir)))
 }
 
 fn codes_paths(d: &[Diagnostic]) -> Vec<(&str, &str)> {
@@ -1713,7 +1719,11 @@ fn selected_takes_the_worst_candidate_estimate() {
     // At sd 3 and icc 0.1 with 5 units per cluster, 1 below the margin, the gate needs 30.
     let dir = study_dir();
     let spec = edited(&and(near(), power_edits(5, 11)));
-    let d = rules::check_named(&spec, v0(), &with_box(dir.path(), holding(held)));
+    let d = quiet(rules::check_named(
+        &spec,
+        v0(),
+        &with_box(dir.path(), holding(held)),
+    ));
     assert_eq!(
         d.iter().map(|x| x.problem.as_str()).collect::<Vec<_>>(),
         [
@@ -2418,7 +2428,7 @@ fn an_unfinished_study_is_pending() {
     ];
     let dir = study_dir();
     for (b, which) in unfinished {
-        let d = rules::check_named(&ok(), v0(), &with_box(dir.path(), b));
+        let d = quiet(rules::check_named(&ok(), v0(), &with_box(dir.path(), b)));
         assert_eq!(
             codes_paths(&d),
             [("W-REF-001", "question.hypotheses[0].estimates")],
@@ -2840,6 +2850,7 @@ fn the_named_rules_are_the_expected_set_and_rows_cover_the_pure_ones() {
         "E-HSH-001",
         "E-HSH-002",
         "E-SEC-001",
+        "W-BAS-001",
         "E-UNT-001",
         "E-UNT-002",
         "E-SEL-001",
@@ -2867,6 +2878,7 @@ fn the_named_rules_are_the_expected_set_and_rows_cover_the_pure_ones() {
     // the stream and the box records, E-FAM-006 the box records and the plan log, and
     // W-FAM-002 the follow-on specs, and E-CNF-007 the box records and the store:
     // tests/family.rs. E-RPL-001 to E-RPL-003 have their own tests at the end of this file.
+    // The basis rules have theirs in tests/rules_basis.rs.
     let in_rows: BTreeSet<String> = faults()
         .iter()
         .flat_map(|r| r.want.iter().map(|w| w.0.to_string()))
@@ -2876,7 +2888,8 @@ fn the_named_rules_are_the_expected_set_and_rows_cover_the_pure_ones() {
         .filter(|c| {
             !matches!(
                 c.as_str(),
-                "E-CNF-005"
+                "W-BAS-001"
+                    | "E-CNF-005"
                     | "E-CNF-007"
                     | "E-HSH-001"
                     | "E-SEC-001"
@@ -3087,7 +3100,11 @@ fn power_gate_uses_the_stream_level_power_share_and_defaults() {
 fn a_confirmatory_plan_needs_a_level_from_the_stream_of_its_log() {
     let dir = study_dir();
     let run = |s: &Value, log, next: Result<Next, String>| {
-        rules::check_named(s, v0(), &streamed(dir.path(), log, next))
+        quiet(rules::check_named(
+            s,
+            v0(),
+            &streamed(dir.path(), log, next),
+        ))
     };
     const NO_LEVEL: &str = "The stream gives this confirmatory study no level.";
     // Slot 11 has level 0. E-STR-001 alone: the power gate has no level to size at.
@@ -3226,7 +3243,7 @@ fn the_power_report_shows_the_simulation_the_rules_ran() {
         }),
         ..ctx(dir.path())
     };
-    assert!(rules::check_named(&ok(), v0(), &counted).is_empty());
+    assert!(quiet(rules::check_named(&ok(), v0(), &counted)).is_empty());
     let read = reads.get();
     let power = rules::power(&ok(), &counted);
     assert_eq!(power.len(), 1);
@@ -3254,7 +3271,7 @@ fn every_rule_of_one_check_sees_one_stream_read() {
     };
     // The gate reads first. Had a later rule read again, it would see a level and pass a plan
     // the gate never sized.
-    let d = rules::check_named(&ok(), v0(), &ctx);
+    let d = quiet(rules::check_named(&ok(), v0(), &ctx));
     assert_eq!(codes_paths(&d), [("E-STR-001", "study.mode")]);
     assert!(
         d[0].problem
@@ -3646,7 +3663,7 @@ fn fake(exact: Option<&str>, normalized: Option<&str>) -> (Box<dyn PriorUse>, Se
 }
 
 fn fresh(spec: &Value, dir: &Path, prior: Box<dyn PriorUse>) -> Vec<Diagnostic> {
-    rules::check_named(spec, v0(), &ctx_with(dir, prior))
+    quiet(rules::check_named(spec, v0(), &ctx_with(dir, prior)))
 }
 
 #[test]
@@ -3913,7 +3930,11 @@ fn bal_brief_is_refused_with_four_codes() {
 fn power_gate_numbers_at_the_guard_edges() {
     let dir = study_dir();
     let detail = |edits: Vec<Edit>, b: common::Studies| {
-        let d = rules::check_named(&edited(&edits), v0(), &with_box(dir.path(), b));
+        let d = quiet(rules::check_named(
+            &edited(&edits),
+            v0(),
+            &with_box(dir.path(), b),
+        ));
         assert_eq!(d.len(), 1, "{edits:?}");
         d[0].problem.rsplit_once(". ").unwrap().1.to_string()
     };
@@ -3939,7 +3960,11 @@ fn power_gate_numbers_at_the_guard_edges() {
     );
     // The largest integer saturates instead of overflowing.
     let e = vec![("/design/units_per_cluster", j(json!(i64::MAX)))];
-    let d = rules::check_named(&edited(&e), v0(), &with_box(dir.path(), one(0.0)));
+    let d = quiet(rules::check_named(
+        &edited(&e),
+        v0(),
+        &with_box(dir.path(), one(0.0)),
+    ));
     assert!(d.is_empty(), "{d:?}");
 }
 
@@ -4135,7 +4160,11 @@ fn a_plan_the_simulation_refuses_fails_closed() {
         ])
     };
     let dir = study_dir();
-    let d = rules::check_named(&ok(), v0(), &with_box(dir.path(), held(1.5)));
+    let d = quiet(rules::check_named(
+        &ok(),
+        v0(),
+        &with_box(dir.path(), held(1.5)),
+    ));
     assert_eq!(
         d.iter()
             .map(|x| (x.code.as_str(), x.problem.as_str()))
@@ -4146,7 +4175,14 @@ fn a_plan_the_simulation_refuses_fails_closed() {
         )]
     );
     assert!(rules::power(&ok(), &with_box(dir.path(), held(1.5))).is_empty());
-    assert!(rules::check_named(&ok(), v0(), &with_box(dir.path(), held(1.0))).is_empty());
+    assert!(
+        quiet(rules::check_named(
+            &ok(),
+            v0(),
+            &with_box(dir.path(), held(1.0))
+        ))
+        .is_empty()
+    );
 }
 
 #[test]
@@ -5298,7 +5334,7 @@ fn one_check_hashes_the_payload_folder_once() {
     let (pilot, analysis) = checked("pilot", source, Some(passed_check()));
     let check = || with_box(dir.path(), common::Studies(vec![pilot.clone()]));
     let spec = edited(&steady(vec![("/pins/payload", j(json!("")))]));
-    let named = |c: &CheckCtx| rules::check_named(&spec, v0(), c);
+    let named = |c: &CheckCtx| quiet(rules::check_named(&spec, v0(), c));
     let c = check();
     assert_eq!(rules::carried(&spec, &c), carry("pilot", &analysis));
     // The folder changes after the carry hashed it. The rest of this check, and the register
@@ -5330,14 +5366,14 @@ fn a_pending_source_is_left_to_w_ref_001() {
         };
         let c = with_box(dir.path(), common::Studies(held));
         assert_eq!(
-            codes_paths(&rules::check_named(&unpinned, v0(), &c)),
+            codes_paths(&quiet(rules::check_named(&unpinned, v0(), &c))),
             [wait],
             "{registered}"
         );
         assert!(rules::borrowed(&unpinned, &c).is_empty());
         // A deviation from the study it waits on names a study it takes estimates from.
         assert_eq!(
-            codes_paths(&rules::check_named(&ok(), v0(), &c)),
+            codes_paths(&quiet(rules::check_named(&ok(), v0(), &c))),
             [wait],
             "{registered}"
         );
@@ -5346,7 +5382,7 @@ fn a_pending_source_is_left_to_w_ref_001() {
     let torn = common::Studies(vec![("pilot", Err("line 2 is not a whole record".into()))]);
     let c = with_box(dir.path(), torn);
     assert_eq!(
-        codes_paths(&rules::check_named(&unpinned, v0(), &c)),
+        codes_paths(&quiet(rules::check_named(&unpinned, v0(), &c))),
         [("E-CNF-003", "question.hypotheses[0].estimates")]
     );
     assert!(rules::borrowed(&unpinned, &c).is_empty());
@@ -5578,7 +5614,7 @@ fn a_borrower_with_other_inputs_still_carries() {
     let c = with_box(dir.path(), common::Studies(vec![pilot]));
     let spec = edited(&declared);
     assert_eq!(rules::borrowed(&spec, &c)[0].differs, ["inputs"]);
-    assert!(rules::check_named(&spec, v0(), &c).is_empty());
+    assert!(quiet(rules::check_named(&spec, v0(), &c)).is_empty());
     assert_eq!(rules::carried(&spec, &c), carry("pilot", &analysis));
 }
 
@@ -6136,7 +6172,7 @@ fn resize_fixture() -> (Value, tempfile::TempDir, common::Studies) {
 fn the_resize_fixture_checks_clean_but_for_power() {
     let (s, dir, b) = resize_fixture();
     let c = with_box(dir.path(), b);
-    let (_, _, d) = rules::check_all(&s, v0(), &c);
+    let d = quiet(rules::check_all(&s, v0(), &c).2);
     let problems: Vec<&str> = d.iter().map(|x| x.problem.as_str()).collect();
     assert_eq!(codes_paths(&d), [POWER], "{problems:?}");
     assert_eq!(problems[0], format!("{WHOLE}0.00 of 0.80."));
@@ -6514,7 +6550,11 @@ fn a_replication_of_a_passed_test_passes() {
     let log = original_log("pass", "test", true);
     let spec = replication(&done_hash(&log), vec![]);
     let dir = study_dir();
-    let d = rules::check_named(&spec, v0(), &with_box(dir.path(), with_original(Some(log))));
+    let d = quiet(rules::check_named(
+        &spec,
+        v0(),
+        &with_box(dir.path(), with_original(Some(log))),
+    ));
     assert_eq!(codes_paths(&d), []);
     // An older spec, with no replication, checks as before.
     assert_eq!(codes_paths(&named(&ok(), dir.path())), []);
@@ -6525,7 +6565,11 @@ fn a_replication_waits_for_the_originals_done() {
     let log = original_log("pass", "test", false);
     let spec = replication(&"ab".repeat(32), vec![]);
     let dir = study_dir();
-    let d = rules::check_named(&spec, v0(), &with_box(dir.path(), with_original(Some(log))));
+    let d = quiet(rules::check_named(
+        &spec,
+        v0(),
+        &with_box(dir.path(), with_original(Some(log))),
+    ));
     assert_eq!(codes_paths(&d), [("W-REF-001", "study.replicates")]);
     assert_eq!(d[0].severity, Severity::Warning);
     assert_eq!(
@@ -6748,7 +6792,11 @@ fn a_replication_of_itself_is_e_ref_002() {
     let mut spec = replication(&done_hash(&log), vec![]);
     spec["study"]["replicates"]["study"] = json!("my-study");
     let dir = study_dir();
-    let d = rules::check_named(&spec, v0(), &with_box(dir.path(), with_original(Some(log))));
+    let d = quiet(rules::check_named(
+        &spec,
+        v0(),
+        &with_box(dir.path(), with_original(Some(log))),
+    ));
     assert_eq!(
         codes_paths(&d),
         [("E-REF-002", "study.replicates.study")],

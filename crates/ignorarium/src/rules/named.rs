@@ -140,6 +140,7 @@ const NAMED: &[(&str, NamedFn)] = &[
     ("claim-required", claim_required),
     ("hypothesis-shape", hypothesis_shape),
     ("hypothesis-strata", hypothesis_strata),
+    ("basis-stated", basis_stated),
     ("alpha-shares", alpha_shares),
     ("budget-present", budget_present),
     ("route-valid", route_valid),
@@ -3060,6 +3061,102 @@ fn alpha_shares(spec: &Value, _: &CheckCtx, pat: &str) -> Vec<Hit> {
         }
     }
     out
+}
+
+// ---- basis ----
+
+/// A declared value that takes a basis, and the entry that names it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BasisValue {
+    /// The path an entry's `of` names: `question.hypotheses.<id>.claim`, `design.power`.
+    pub of: String,
+    /// Where the value sits, as a diagnostic prints it: `question.hypotheses[0].claim`.
+    pub at: String,
+    /// The value as the spec holds it.
+    pub value: Value,
+    /// The first entry of `basis` whose `of` names it.
+    pub entry: Option<BasisEntry>,
+}
+
+/// An entry as written. A key that is absent or no string reads as "".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BasisEntry {
+    pub kind: String,
+    pub source: String,
+    pub date: String,
+}
+
+/// The rule check whose targets are the paths that take a basis.
+const BASIS_STATED: &str = "basis-stated";
+
+/// The values of `spec` that take a basis, in the order of the rule data, each path once.
+pub fn basis_values(spec: &Value) -> Vec<BasisValue> {
+    (super::builtin().iter())
+        .filter(|r| matches!(&r.check, Check::Named(n) if n == BASIS_STATED))
+        .flat_map(|r| basis_at(spec, &r.path))
+        .collect()
+}
+
+/// The values at the target path `pat` that take a basis, each path once.
+fn basis_at(spec: &Value, pat: &str) -> Vec<BasisValue> {
+    let mut out: Vec<BasisValue> = vec![];
+    for (at, parent, value) in with_parent(spec, pat) {
+        let Some(of) = basis_path(pat, parent, value) else {
+            continue;
+        };
+        if out.iter().any(|b| b.of == of) {
+            continue;
+        }
+        let entry = (list(spec, "basis").into_iter().flatten())
+            .find(|e| e.get("of").and_then(Value::as_str) == Some(&of))
+            .map(|e| {
+                let text = |key| e.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+                BasisEntry {
+                    kind: text("kind"),
+                    source: text("source"),
+                    date: text("date"),
+                }
+            });
+        out.push(BasisValue {
+            of,
+            at,
+            value: value.clone(),
+            entry,
+        });
+    }
+    out
+}
+
+/// The path that names `value` in an entry; `None` for a value that takes no basis. A
+/// hypothesis needs a claim, and an id that is well formed and safe to print.
+fn basis_path(pat: &str, parent: &Value, value: &Value) -> Option<String> {
+    const HYPOTHESES: &str = "question.hypotheses";
+    let Some(leaf) = pat
+        .strip_prefix(HYPOTHESES)
+        .and_then(|p| p.strip_prefix("[*]."))
+    else {
+        return Some(pat.to_string());
+    };
+    let id = parent.get("id")?.as_str()?;
+    let named = has_format("question.hypotheses[*].id", id)
+        && crate::scan::scan_str(id, crate::scan::builtin()).is_empty();
+    let taken = leaf != "statistic" || value.get("mean").is_some();
+    (has_claim(parent) && named && taken).then(|| format!("{HYPOTHESES}.{id}.{leaf}"))
+}
+
+/// A value with no entry, or whose entry has the kind `none`.
+fn basis_stated(spec: &Value, _: &CheckCtx, pat: &str) -> Vec<Hit> {
+    basis_at(spec, pat)
+        .into_iter()
+        .filter_map(|b| {
+            let detail = match b.entry {
+                None => format!("No entry names {}.", b.of),
+                Some(e) if e.kind == "none" => format!("The entry for {} has kind none.", b.of),
+                Some(_) => return None,
+            };
+            Some(at(&b.at, detail))
+        })
+        .collect()
 }
 
 // ---- scope ----
