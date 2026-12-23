@@ -140,7 +140,7 @@ const NAMED: &[(&str, NamedFn)] = &[
     ("claim-required", claim_required),
     ("hypothesis-shape", hypothesis_shape),
     ("hypothesis-strata", hypothesis_strata),
-    ("basis-stated", basis_stated),
+    (BASIS_STATED, basis_stated),
     ("basis-entry", basis_entry),
     ("alpha-shares", alpha_shares),
     ("budget-present", budget_present),
@@ -2978,7 +2978,6 @@ fn mean_range(statistic: &Value) -> Shape<Option<(f64, f64)>> {
 /// - `<h>.statistic`: absent with a claim; or not one of `mean [lo, hi]` with lo < hi or
 ///   `quantile q` with 0 < q < 1. A statistic without a claim is checked too.
 fn hypothesis_shape(spec: &Value, _: &CheckCtx, pat: &str) -> Vec<Hit> {
-    let at = |bad: &dyn Fn(&Value, Option<&Value>) -> bool| flag_child(spec, pat, bad);
     match pat.rsplit_once('.').map_or(pat, |(_, leaf)| leaf) {
         "outcome" if list(spec, "outcomes").is_some() => {
             let outcomes = texts(spec, "outcomes[*].id");
@@ -2988,12 +2987,12 @@ fn hypothesis_shape(spec: &Value, _: &CheckCtx, pat: &str) -> Vec<Hit> {
         }
         "contrast" => flag(spec, pat, |v| v.as_object().is_some_and(|m| m.is_empty())),
         "*" => flag(spec, pat, |v| v.as_f64() == Some(0.0)),
-        "claim" => at(&|h, claim| match claim.and_then(margins) {
+        "claim" => flag_child(spec, pat, |h, claim| match claim.and_then(margins) {
             Some(Err(())) => true,
             Some(Ok(ms)) => !inside_range(h, &ms),
             None => false,
         }),
-        "statistic" => at(&|h, statistic| match statistic {
+        "statistic" => flag_child(spec, pat, |h, statistic| match statistic {
             None => has_claim(h),
             Some(s) => matches!(mean_range(s), Some(Err(()))),
         }),
@@ -3086,8 +3085,9 @@ pub struct BasisValue {
     pub entry: Option<BasisEntry>,
 }
 
-/// An entry as written. A key that is absent or no string reads as "".
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The kind, source and date of an entry, as written. A key that is absent or no string reads
+/// as "". `from` and `hypothesis` are left out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BasisEntry {
     pub kind: String,
     pub source: String,

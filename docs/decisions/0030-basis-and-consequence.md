@@ -1,12 +1,14 @@
 # 0030 A basis for declared values, and the gate prints their consequence
 
-Date: 2026-11-15. Decided. Nothing in this record is built yet.
+Date: 2026-11-15. Decided. Built: the basis. Not built: the consequence prints, and the basis on the card.
+
+Amended: 2026-12-23. The basis is built: a spec lists it under `[[basis]]`, `W-BAS-001` warns and `E-BAS-001` refuses an entry that is not well formed. One list of kinds serves every value: `published`, `data`, `argument`, `none`. The kind `none` now means a choice with no reason on file; a written reason with no outside source is `argument`.
 
 A spec declares its design values as bare numbers: the margin of a claim, `power_at`, `design.power`, the range of a mean. The box reads each number and nothing about its origin. The gate prints one power and one size from them. Two mechanisms now serve every such value.
 
 Decision:
 
-- **Basis.** A declared design value can carry a basis: a kind, a source and a date. The kind `none` is allowed. It means a stated judgment with no source.
+- **Basis.** A declared design value can carry a basis: a kind, a source and a date. The kind `none` is allowed. It means a choice with no reason on file; a written reason with no outside source is `argument`.
 - **`none` is flagged, never refused.** In a confirmatory spec, `check` warns when a basis is absent or `none`. The card prints each basis and the count of bases marked `none`.
 - **Consequence.** The gate prints what its own simulation gives for a declared value, over a small grid of that value or at a borrowed estimate. A consequence informs the person who approves the registration. It sizes nothing and blocks nothing.
 - **The prints.**
@@ -53,7 +55,6 @@ Constants: none. This record sets no value.
 
 Open:
 
-- The list of kinds for each value.
 - A second selection rule (best worst stratum) waits for a simulation at borrowed estimates (#75).
 - This record sets no value.
 

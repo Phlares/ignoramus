@@ -562,6 +562,15 @@ fn basis_counts(values: &[BasisValue]) -> (usize, usize) {
     (kinds(Some("none")), kinds(None))
 }
 
+/// The `basis` key: the two counts, then each value's path with its entry.
+fn basis_json(values: &[BasisValue]) -> Value {
+    let (none, absent) = basis_counts(values);
+    let values: Vec<Value> = (values.iter())
+        .map(|b| json!({ "path": b.of, "entry": b.entry }))
+        .collect();
+    json!({ "none": none, "absent": absent, "values": values })
+}
+
 /// `basis: <n> values, <n> none, <n> absent`.
 fn basis_line(values: &[BasisValue]) -> String {
     let (none, absent) = basis_counts(values);
@@ -584,6 +593,10 @@ pub fn default_lines(a: &Assessed) -> Vec<String> {
 
 fn indented(lines: Vec<String>) -> String {
     lines.iter().map(|l| format!("  {l}\n")).collect()
+}
+
+pub fn mode_of(a: &Assessed) -> &str {
+    a.value["study"]["mode"].as_str().unwrap_or_default()
 }
 
 fn render(a: &Assessed) -> String {
@@ -619,7 +632,7 @@ fn render(a: &Assessed) -> String {
     if let Some(line) = &a.family_line {
         s.push_str(&format!("{line}\n"));
     }
-    if a.value.pointer("/study/mode").and_then(Value::as_str) == Some("confirmatory") {
+    if mode_of(a) == "confirmatory" {
         s.push_str(&format!("{}\n", basis_line(&rules::basis_values(&a.value))));
     }
     s.push_str(&format!("spec: {}\n", a.hash));
@@ -684,15 +697,6 @@ fn render_json(a: &Assessed) -> Result<String, CliError> {
         let from = a.carried.as_ref().map(|c| &c.study);
         json!({ "carried_from": from, "rows": rows })
     });
-    let basis = rules::basis_values(&withheld(&a.value));
-    let (none, absent) = basis_counts(&basis);
-    let basis: Vec<Value> = (basis.iter())
-        .map(|b| {
-            let entry = (b.entry.as_ref())
-                .map(|e| json!({ "kind": e.kind, "source": e.source, "date": e.date }));
-            json!({ "path": b.of, "entry": entry })
-        })
-        .collect();
     let v = json!({
         "diagnostics": a.diags,
         "pending": a.pending(),
@@ -701,7 +705,7 @@ fn render_json(a: &Assessed) -> Result<String, CliError> {
         "plan_stream": a.room,
         "family": a.family_line,
         "recheck": recheck,
-        "basis": { "none": none, "absent": absent, "values": basis },
+        "basis": basis_json(&rules::basis_values(&withheld(&a.value))),
         "estimate": estimate,
         "derivative_set": derivative,
         "defaults": defaults_json(&a.filled),

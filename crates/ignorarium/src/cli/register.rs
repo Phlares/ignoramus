@@ -1,6 +1,6 @@
 //! `register`: a person approves a checked plan; the box stores it, its payload and its
 //! inputs, and logs it.
-use super::check::{self, Assessed, HomeRecords};
+use super::check::{self, Assessed, HomeRecords, mode_of};
 use super::exit::Code;
 use super::{CliError, Ctx, Done, refusal};
 use crate::backend::output::file_digest;
@@ -463,10 +463,6 @@ fn deviates(d: &PinDeviated) -> String {
         "deviates from {} in {parts} ({}): {reason}",
         d.from, d.timing
     )
-}
-
-fn mode_of(a: &Assessed) -> &str {
-    a.value["study"]["mode"].as_str().unwrap_or_default()
 }
 
 /// The slot and level the check showed, which a confirmatory plan spends; `None` for an
