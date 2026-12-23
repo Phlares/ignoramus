@@ -29,7 +29,7 @@ strata = []                     # strata it must hold in, each with confirmation
 # alpha_share = 1.0             # confirmatory: share of the study's level; the shares sum to 1
 # [[basis]]                     # one per design value: the claim, power_at and mean statistic of a hypothesis with a claim, and design.power; check warns in a confirmatory study when one is absent or none
 # of = "question.hypotheses.H1.claim"  # the value: question.hypotheses.<id>.claim | .power_at | .statistic, or "design.power"
-# kind = "argument"             # published (a standard, a guidance text or a paper states it) | data (named data and a stated rule) | argument (a written reason) | none (a choice with no reason on file)
+# kind = "argument"             # published (a standard, a guidance text, a venue rule or a paper states the value or the rule that gives it) | data (named data and a stated rule) | argument (a written reason) | none (a choice with no reason on file)
 # source = "why this value"     # what the kind names: the document and its section; the data and the rule; the reason. "" for none only
 # date = 2026-01-31             # the day the value was set
 #                               # with kind = "data", optional and together: from = "<study id>", hypothesis = "<a hypothesis id of that study>"
