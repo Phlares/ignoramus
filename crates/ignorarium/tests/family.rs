@@ -1738,10 +1738,38 @@ fn a_broken_sibling_log_refuses_the_report() {
     std::fs::write(&sibling, broken).unwrap();
     let own = lab.home.study_dir("b").join("records.jsonl");
     let before = std::fs::read(&own).unwrap();
-    let a = bin(&lab).args(["report", "b"]).assert().failure();
+    let a = bin(&lab).args(["report", "b"]).assert().code(2);
     let err = String::from_utf8_lossy(&a.get_output().stderr).into_owned();
     assert!(err.contains("cannot report b: study fam: "), "{err}");
     assert_eq!(std::fs::read(&own).unwrap(), before);
+}
+
+/// The logs, besides its own and the root's, that the report of member `b` reads to find its
+/// family.
+#[test]
+fn a_member_report_fails_on_each_broken_log_that_names_its_family() {
+    for (log, said) in [
+        ("studies/x/records.jsonl", "study x: line 1 "),
+        ("planlog/leaves.jsonl", "planlog: "),
+        ("testlog/leaves.jsonl", "testlog: "),
+    ] {
+        let lab = lab();
+        plant_family_leaves(&lab);
+        append_leaf(&lab, "testlog", "plan", "", Some("sha256:plan"), &[]);
+        plant_study(&lab, "x", false);
+        plant_study(&lab, "b", true);
+        plant_study(&lab, "fam", true);
+        let path = lab.home.root.join(log);
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::write(&path, &bytes[..bytes.len() - 10]).unwrap();
+        let a = bin(&lab).args(["report", "b"]).assert();
+        let err = String::from_utf8_lossy(&a.get_output().stderr).into_owned();
+        assert_eq!(a.get_output().status.code(), Some(2), "{log}: {err}");
+        assert!(
+            err.contains("cannot report b: ") && err.contains(said),
+            "{log}: {err}"
+        );
+    }
 }
 
 #[test]

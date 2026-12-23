@@ -417,12 +417,14 @@ pub fn build(
         .ok_or_else(|| not_registered(id))?;
     let box_records = HomeRecords::signed(home, &key);
     let refuse = |e: String| CliError::refuse(format!("cannot report {id}: {e}"));
-    box_records.newer_format().map_err(refuse)?;
+    // For another log of the box that cannot be read, and a family that does not fit its leaves.
+    let fault = |e: String| CliError::usage(format!("cannot report {id}: {e}"));
+    box_records.newer_format().map_err(fault)?;
     let Some(Finish {
         analysed,
         after,
         at,
-    }) = standing(&box_records, id, all).map_err(refuse)?
+    }) = standing(&box_records, id, all).map_err(fault)?
     else {
         let said = match stopped_why(all) {
             Some(why) => format!("study {id} is stopped: {why}; it has no report"),
@@ -481,11 +483,11 @@ pub fn build(
             })
         })
         .collect();
-    let family = family_block(&box_records, id, &own, &at).map_err(refuse)?;
+    let family = family_block(&box_records, id, &own, &at).map_err(fault)?;
     let original = (own.replicates.as_ref())
         .map(|r| box_records.study(&r.study))
         .transpose()
-        .map_err(refuse)?
+        .map_err(fault)?
         .flatten();
     let replication = sections::replication(&own, all, original.as_deref()).map_err(refuse)?;
     let spec = &source.spec;

@@ -28,13 +28,15 @@ pub fn run_public(public_key: &Path, records: &Path) -> Run {
     if !records.is_file() {
         return Err(CliError::usage("cannot read the records file"));
     }
-    fail_or_pass(finish(check_study(None, records, &key))?)
+    let check = check_study(None, records, &key);
+    fail_or_pass(check.code, finish(check)?)
 }
 
 pub fn run(ctx: &Ctx, study: Option<&str>) -> Run {
     let home = ctx.home()?;
     let key = keys::load(home).map_err(|e| CliError::usage(format!("box key: {e}")))?;
     let mut failed = Vec::new();
+    let mut code = Code::Refused;
     match &key {
         None if study.is_none() && ["planlog", "testlog"].iter().all(|n| empty(home, n)) => {
             out("nothing to verify: no box key and no log entries\n")?;
@@ -73,10 +75,11 @@ pub fn run(ctx: &Ctx, study: Option<&str>) -> Run {
             failed.push(format!("no study named {id:?} in the box"));
         } else if let Some(k) = &key {
             let check = check_study(Some(id), &dir.join("records.jsonl"), &k.verifying_key());
+            code = check.code;
             failed.extend(finish(check)?);
         }
     }
-    fail_or_pass(failed)
+    fail_or_pass(code, failed)
 }
 
 /// Print what a study check found, and return its failures. Each line is escaped: with a
@@ -88,21 +91,23 @@ fn finish(check: StudyCheck) -> Result<Vec<String>, CliError> {
     Ok(check.failed)
 }
 
-/// Exit 0 when nothing failed; otherwise a refusal that lists every failure, escaped.
-fn fail_or_pass(failed: Vec<String>) -> Run {
+/// Exit 0 when nothing failed; otherwise exit `code` with every failure listed, escaped.
+fn fail_or_pass(code: Code, failed: Vec<String>) -> Run {
     if failed.is_empty() {
         Ok(Done::exit(Code::Done))
     } else {
         let failed: Vec<String> = failed.iter().map(|f| printable(f)).collect();
-        Err(CliError::refuse(format!(
-            "verify failed: {}",
-            failed.join("; ")
-        )))
+        Err(CliError {
+            code,
+            msg: format!("verify failed: {}", failed.join("; ")),
+        })
     }
 }
 
-/// What one study's log shows: the lines to print and the failures found.
+/// What one study's log shows: the lines to print and the failures found, which exit with
+/// `code`: `Fault` for a log that exists and cannot be read or verified, else `Refused`.
 struct StudyCheck {
+    code: Code,
     lines: Vec<String>,
     failed: Vec<String>,
 }
@@ -111,6 +116,7 @@ struct StudyCheck {
 /// the lines; without it the study is the one the first record names.
 fn check_study(id: Option<&str>, log: &Path, key: &VerifyingKey) -> StudyCheck {
     let mut c = StudyCheck {
+        code: Code::Refused,
         lines: Vec::new(),
         failed: Vec::new(),
     };
@@ -119,6 +125,7 @@ fn check_study(id: Option<&str>, log: &Path, key: &VerifyingKey) -> StudyCheck {
     let (all, seals) = match read {
         Ok(read) => read,
         Err(e) => {
+            c.code = Code::Fault;
             c.failed.push(format!("{prefix}{e}"));
             return c;
         }
