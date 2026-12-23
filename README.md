@@ -26,3 +26,19 @@ To cite ignorarium, use [CITATION.cff](CITATION.cff).
 License: Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
 Contributions: see [CONTRIBUTING.md](CONTRIBUTING.md). PRs are invite-only for now.
+
+## Supported systems
+
+| System | Level 0 | Level 1 | Level 2 |
+|---|---|---|---|
+| Linux with KVM (Ubuntu 26.04, x86-64) | ran (2026-12-23, [`07648db`](https://github.com/Phlares/ignoramus/commit/07648db0f557d16f6ce8b73b800be8117abc92d2)) | ran (2026-12-23, [`07648db`](https://github.com/Phlares/ignoramus/commit/07648db0f557d16f6ce8b73b800be8117abc92d2)) | ran (2026-12-23, [`07648db`](https://github.com/Phlares/ignoramus/commit/07648db0f557d16f6ce8b73b800be8117abc92d2)) |
+| WSL2 (Ubuntu 24.04, x86-64) | ran (2026-12-23, [`07648db`](https://github.com/Phlares/ignoramus/commit/07648db0f557d16f6ce8b73b800be8117abc92d2)) | ran (2026-12-23, [`07648db`](https://github.com/Phlares/ignoramus/commit/07648db0f557d16f6ce8b73b800be8117abc92d2)) | ran (2026-12-23, [`07648db`](https://github.com/Phlares/ignoramus/commit/07648db0f557d16f6ce8b73b800be8117abc92d2)) |
+| Linux without KVM | not tested | not tested | not tested |
+
+`ran` means that the [litmus](examples/litmus/README.md), a small study with known answers, gave the expected verdicts there. The level 2 runs used the image `busybox@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4`.
+
+- Level 0 runs each row as a plain process and needs nothing more.
+- Level 1 runs each row in a sandbox. It needs Linux 5.11 or later and bubblewrap 0.8 or later, and the host must let bubblewrap start a sandbox. On WSL2, no enabled handler whose name starts with `WSLInterop` may have the `F` flag.
+- Level 2 runs each row in its own virtual machine. It needs read and write access to `/dev/kvm`, `mkfs.ext4` and `debugfs`, the pinned Cloud Hypervisor and guest kernel, a static build of the guest agent, and an environment image. See [the guest's README](crates/ignorarium-guest/README.md#host-requirements).
+
+macOS, and Windows without WSL, are not tested.
