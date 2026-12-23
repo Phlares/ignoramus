@@ -2,7 +2,7 @@
 
 Date: 2026-12-01. Decided and built.
 
-Amended: 2026-12-23. The job runs as four shards. On #148 the single job reached its limit of 60 minutes and was cancelled, so its result was not complete. The shards test the same mutants as the single job, each mutant in one shard. The text about shards, about #148 and #150, and about the cancelled job is new; the other text was written for the single job.
+Amended: 2026-12-23. The job runs as four shards (#152). On #148 the single job reached its limit of 60 minutes and was cancelled, so its result was not complete. The shards test the same mutants as the single job, each mutant in one shard. The text about shards, about #148 and #150, and about the cancelled job is new; the other text was written for the single job.
 
 A test can pass whether the code under it is right or wrong. A mutation tool changes one piece of the code, for example it makes a function return `true`, and runs the tests on the changed code.
 
