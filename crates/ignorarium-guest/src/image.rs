@@ -18,7 +18,7 @@ pub struct Pin {
 pub const KERNEL: Pin = Pin {
     name: "vmlinux-x86_64 ch-release-v7.2.8-20261009",
     url: "https://github.com/cloud-hypervisor/linux/releases/download/ch-release-v7.2.8-20261009/vmlinux-x86_64",
-    sha256: "edfeb8a8a6c04ff2979e9f1c700feaa29b8f564f952261834ef0b7d2e673a853",
+    sha256: "d18d6c3ba91d24e9d7776d2d69afc475674b3a2149bd610304acf9cd2ad4b315",
 };
 
 pub const VMM: Pin = Pin {

@@ -41,7 +41,7 @@ curl -fLo cloud-hypervisor https://github.com/cloud-hypervisor/cloud-hypervisor/
 curl -fLo vmlinux-x86_64 https://github.com/cloud-hypervisor/linux/releases/download/ch-release-v7.2.8-20261009/vmlinux-x86_64
 printf '%s  %s\n' \
   4f4f98a3d661a40f3e5272627cc895a1b2e525f2f6bedf5f895f9cd21ba5c65b cloud-hypervisor \
-  edfeb8a8a6c04ff2979e9f1c700feaa29b8f564f952261834ef0b7d2e673a853 vmlinux-x86_64 \
+  d18d6c3ba91d24e9d7776d2d69afc475674b3a2149bd610304acf9cd2ad4b315 vmlinux-x86_64 \
   | sha256sum -c
 chmod +x cloud-hypervisor
 ```
