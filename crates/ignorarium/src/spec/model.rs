@@ -24,6 +24,33 @@ pub struct Spec {
     /// Confirmatory studies locked together with this one; `None` when there is none.
     #[serde(default)]
     pub family: Option<Family>,
+    #[serde(default)]
+    pub basis: Vec<Basis>,
+}
+
+/// Where a declared design value came from.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Basis {
+    /// The value's path; a hypothesis is named by its id: `question.hypotheses.H1.claim`.
+    pub of: String,
+    pub kind: BasisKind,
+    #[serde(default)]
+    pub source: String,
+    pub date: String,
+    /// With `kind = "data"`: the study that holds the data.
+    pub from: Option<String>,
+    /// A hypothesis id of the study `from`.
+    pub hypothesis: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BasisKind {
+    Published,
+    Data,
+    Argument,
+    None,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

@@ -1,7 +1,7 @@
 use evidence::Tail;
 use evidence::claim::{Bound, Statistic};
 use ignorarium::spec::model::{
-    Claim, Label, Mode, PinDeviation, Reference, Resize, ResizeRule, Role, Scalar, Spec,
+    BasisKind, Claim, Label, Mode, PinDeviation, Reference, Resize, ResizeRule, Role, Scalar, Spec,
     StatisticSpec, Timing, Trigger,
 };
 use serde_json::{Value, json};
@@ -454,4 +454,19 @@ fn an_unknown_resize_rule_is_refused() {
         v["design"]["resize"] = bad.clone();
         assert!(Spec::from_value(&v).is_err(), "{bad}");
     }
+}
+
+#[test]
+fn a_basis_list_fits_the_model() {
+    let mut v = template_value();
+    v["basis"] = json!([
+        { "of": "design.power", "kind": "none", "date": "2026-10-29" },
+        { "of": "design.power", "kind": "data", "source": "s", "date": "2026-10-29",
+          "from": "my-pilot", "hypothesis": "H1" },
+    ]);
+    let spec = Spec::from_value(&v).unwrap();
+    assert_eq!(spec.basis[0].kind, BasisKind::None);
+    assert_eq!(spec.basis[0].source, "");
+    assert_eq!(spec.basis[1].from.as_deref(), Some("my-pilot"));
+    assert!(Spec::from_value(&template_value()).unwrap().basis.is_empty());
 }
