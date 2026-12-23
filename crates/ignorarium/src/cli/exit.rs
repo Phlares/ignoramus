@@ -113,6 +113,15 @@ mod tests {
     }
 
     #[test]
+    fn a_code_equals_its_own_number_alone() {
+        for code in Code::ALL {
+            for other in Code::ALL {
+                assert_eq!(code == other.number(), code == other, "{code:?} {other:?}");
+            }
+        }
+    }
+
+    #[test]
     fn no_two_codes_share_a_number_or_a_name() {
         let numbers: BTreeSet<i32> = Code::ALL.iter().map(|c| c.number()).collect();
         let names: BTreeSet<&str> = Code::ALL.iter().map(|c| c.name()).collect();
