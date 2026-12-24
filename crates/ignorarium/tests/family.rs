@@ -155,6 +155,18 @@ fn a_member_reusing_root_confirmation_data_passes() {
 }
 
 #[test]
+fn a_member_with_no_basis_warns_at_the_root() {
+    let lab = lab();
+    let (code, v) = with_member(&lab, |t| t);
+    assert!(has(&v, "W-BAS-001", B), "{v}");
+    assert_eq!(code, 0, "{v}");
+    // The root's own counts leave the member out.
+    let own = (found(&v).into_iter())
+        .filter(|(c, p)| c == "W-BAS-001" && !p.starts_with("family.members"));
+    assert_eq!(v["basis"]["absent"], own.count());
+}
+
+#[test]
 fn members_are_checked_with_the_full_rules() {
     let lab = lab();
     let (code, v) = with_member(&lab, |t| {

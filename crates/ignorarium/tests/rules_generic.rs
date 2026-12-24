@@ -375,6 +375,12 @@ fn fat_templates() -> Vec<Value> {
             s["design"]["row_memory_mib"] = json!(1024);
             s["design"]["resize"] = json!({ "rule": "blinded-once" });
             s["family"] = json!({ "members": ["spec/b.toml", "spec/c.toml"] });
+            s["basis"] = json!([
+                { "of": "design.power", "kind": "data", "source": "s", "date": "2026-10-29",
+                  "from": "my-pilot", "hypothesis": "H1" },
+                { "of": "question.hypotheses.H1.claim", "kind": "none", "source": "",
+                  "date": "2026-10-29" },
+            ]);
             s["study"]["replicates"] = json!({
                 "study": "original", "done": "ab".repeat(32), "hypothesis": "H1",
                 "criterion": "verdict",

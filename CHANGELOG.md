@@ -2,6 +2,14 @@
 
 One section per version, newest first. The release notes of a version are a copy of its section.
 
+## Unreleased
+
+- A plan can state where these design values came from, in a `[[basis]]` list: the claim, `power_at` and mean statistic of each hypothesis with a claim, and `design.power`.
+  - `check` warns when a confirmatory plan leaves a basis out or gives `none` (`W-BAS-001`). In any plan it refuses an entry that is not well formed (`E-BAS-001`; `E-TYP-001` for a value of the wrong type; `E-KEY-001` for an unknown key).
+  - For a confirmatory plan, `check` prints the counts. For any plan, `review` prints each value beside its basis.
+- `check --json` has a new key, `basis`. Its schema number stays 1.
+- The hash of the rules is new. A plan that sets `pins.rule_base` must take the new hash.
+
 ## 0.1.0 - 2026-12-24
 
 The first release.

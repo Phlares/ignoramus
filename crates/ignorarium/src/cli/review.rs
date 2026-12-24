@@ -1,10 +1,10 @@
 //! `review`: one Markdown page for a person to read before approving a plan.
 //! It reads the spec as plain values, so it also renders a plan that fails check.
-use super::check::{self, Assessed};
+use super::check::{self, Assessed, withheld};
 use super::{Ctx, Done, Run, out};
 use crate::diag::{Diagnostic, Severity, printable};
 use crate::family::MemberSpec;
-use crate::rules::{self, safe_key};
+use crate::rules::{self, BasisValue};
 use serde_json::Value;
 use std::path::Path;
 
@@ -53,6 +53,16 @@ fn hypothesis_line(h: &Value) -> String {
     parts.join("; ")
 }
 
+/// `<path> = <value>: <kind>, <date>. <source>`; `no basis` for a value with no entry.
+fn basis_bullet(b: &BasisValue) -> String {
+    let basis = match &b.entry {
+        None => "no basis".into(),
+        Some(e) if e.source.is_empty() => format!("{}, {}", e.kind, e.date),
+        Some(e) => format!("{}, {}. {}", e.kind, e.date, e.source),
+    };
+    printable(&format!("{} = {}: {basis}", b.of, plain(&b.value)))
+}
+
 fn items<'a>(v: &'a Value, pointer: &str) -> &'a [Value] {
     v.pointer(pointer)
         .and_then(Value::as_array)
@@ -89,26 +99,6 @@ fn problems(diags: &[Diagnostic]) -> String {
     };
     let s = of(Severity::Error, "Errors") + &of(Severity::Warning, "Warnings");
     if s.is_empty() { "None.\n".into() } else { s }
-}
-
-/// The spec with every string the secret scan flags replaced by a marker, and every
-/// key that is not safe to print renamed `<key>`. Nothing else of the spec is printed.
-fn withheld(v: &Value) -> Value {
-    match v {
-        Value::String(s) if !crate::scan::scan_str(s, crate::scan::builtin()).is_empty() => {
-            Value::String("(withheld: E-SEC-001)".into())
-        }
-        Value::Array(a) => Value::Array(a.iter().map(withheld).collect()),
-        Value::Object(m) => Value::Object(
-            m.iter()
-                .map(|(k, x)| {
-                    let k = if safe_key(k) { k.as_str() } else { "<key>" };
-                    (k.to_string(), withheld(x))
-                })
-                .collect(),
-        ),
-        other => other.clone(),
-    }
 }
 
 const NO_ESTIMATE: &str = "Not available: the plan has errors.\n";
@@ -250,6 +240,9 @@ fn page(a: &Assessed) -> String {
         format!("{}: {}{under}", p.hypothesis, p.sentence())
     });
     s.push_str(&format!("\n## Power\n\n{}", bullets(power)));
+    let basis = rules::basis_values(v);
+    let basis = basis.iter().map(basis_bullet);
+    s.push_str(&format!("\n## Basis\n\n{}", bullets(basis)));
     s.push_str(&format!(
         "\n## Claim label\n\n{}",
         bullets([

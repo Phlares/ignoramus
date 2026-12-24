@@ -1606,6 +1606,11 @@ fn codes(v: &Value) -> Vec<&str> {
         .collect()
 }
 
+/// `own`, then the warning for each of the four design values of a mean claim with no basis.
+fn no_basis<'a>(own: &[&'a str]) -> Vec<&'a str> {
+    [own, &["W-BAS-001"; 4]].concat()
+}
+
 #[test]
 fn a_pilot_then_a_follow_on_resolve_end_to_end() {
     let lab = lab();
@@ -1637,12 +1642,12 @@ fn a_pilot_then_a_follow_on_resolve_end_to_end() {
     // The estimate resolves: no pending value, no missing estimate, and the power gate
     // passes on the small variance.
     let (code, v) = check_json(&lab, &follow("my-pilot", "[-22.0, 22.0]"));
-    assert_eq!((code, codes(&v)), (0, Vec::<&str>::new()), "{v}");
+    assert_eq!((code, codes(&v)), (0, no_basis(&[])), "{v}");
     assert_eq!(v["pending"], serde_json::json!([]));
     // The wide pilot's units, 100 % to 700 %, all lie past 22: clipped, each counts as 22,
     // and no spread is left to size from.
     let (code, v) = check_json(&lab, &follow("wide-pilot", "[-22.0, 22.0]"));
-    assert_eq!((code, codes(&v)), (1, vec!["E-CNF-003"]), "{v}");
+    assert_eq!((code, codes(&v)), (1, no_basis(&["E-CNF-003"])), "{v}");
     assert!(
         (v["diagnostics"].as_array().unwrap().iter())
             .any(|d| d["problem"].as_str().unwrap().ends_with(
@@ -1652,7 +1657,7 @@ fn a_pilot_then_a_follow_on_resolve_end_to_end() {
     );
     // In a range that holds them it resolves, and the gate refuses on its variance alone.
     let (code, v) = check_json(&lab, &follow("wide-pilot", "[-1000.0, 1000.0]"));
-    assert_eq!((code, codes(&v)), (1, vec!["E-CNF-002"]), "{v}");
+    assert_eq!((code, codes(&v)), (1, no_basis(&["E-CNF-002"])), "{v}");
 }
 
 // ---- a study that re-sizes once from its reserve ----
@@ -1910,12 +1915,13 @@ fn a_pooled_re_size_takes_its_reserve_from_one_stratum() {
     }
     assert_eq!(
         (checked[0].0, codes(&checked[0].1)),
-        (0, vec![]),
+        (0, no_basis(&[])),
         "{}",
         checked[0].1
     );
     let (code, v) = &checked[1];
-    assert_eq!((*code, codes(v)), (1, vec!["E-RSV-004"]), "{v}");
+    let want = [&no_basis(&[])[..], &["E-RSV-004"]].concat();
+    assert_eq!((*code, codes(v)), (1, want), "{v}");
     let problem = (v["diagnostics"].as_array().unwrap().iter())
         .find(|d| d["code"] == "E-RSV-004")
         .map(|d| d["problem"].as_str().unwrap())

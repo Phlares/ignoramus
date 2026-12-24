@@ -10,7 +10,7 @@
       "type": "object",
       "required": [
         "schema", "diagnostics", "pending", "power", "stream", "plan_stream", "family",
-        "recheck", "estimate", "derivative_set", "defaults", "hash", "rules_sha256"
+        "recheck", "basis", "estimate", "derivative_set", "defaults", "hash", "rules_sha256"
       ],
       "properties": {
         "schema": { "const": 1 },
@@ -101,6 +101,38 @@
               }
             }
           ]
+        },
+        "basis": {
+          "type": "object",
+          "required": ["none", "absent", "values"],
+          "properties": {
+            "none": { "$ref": "#/$defs/count" },
+            "absent": { "$ref": "#/$defs/count" },
+            "values": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["path", "entry"],
+                "properties": {
+                  "path": { "type": "string" },
+                  "entry": {
+                    "oneOf": [
+                      { "type": "null" },
+                      {
+                        "type": "object",
+                        "required": ["kind", "source", "date"],
+                        "properties": {
+                          "kind": { "type": "string" },
+                          "source": { "type": "string" },
+                          "date": { "type": "string" }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
         },
         "estimate": {
           "oneOf": [

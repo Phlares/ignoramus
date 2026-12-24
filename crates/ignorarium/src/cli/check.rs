@@ -13,7 +13,7 @@ use crate::machine::Machine;
 use crate::planlog::store::{PlanLog, PlanLogOnce};
 use crate::prior::{PriorError, PriorUse};
 use crate::records;
-use crate::rules::{self, BoxRecords, CheckCtx, ReadOnce};
+use crate::rules::{self, BasisValue, BoxRecords, CheckCtx, ReadOnce, safe_key};
 use crate::schedule::{self, Child, Row, SPAWN_STAGE};
 use crate::spec::{self, LoadError, model::Spec};
 use crate::store::Store;
@@ -532,6 +532,53 @@ pub fn figure_lines(e: &Estimate) -> Vec<String> {
     ]
 }
 
+/// The spec with every string the secret scan flags replaced by a marker, and every
+/// key that is not safe to print renamed `<key>`. Nothing else of the spec is printed.
+pub fn withheld(v: &Value) -> Value {
+    match v {
+        Value::String(s) if !crate::scan::scan_str(s, crate::scan::builtin()).is_empty() => {
+            Value::String("(withheld: E-SEC-001)".into())
+        }
+        Value::Array(a) => Value::Array(a.iter().map(withheld).collect()),
+        Value::Object(m) => Value::Object(
+            m.iter()
+                .map(|(k, x)| {
+                    let k = if safe_key(k) { k.as_str() } else { "<key>" };
+                    (k.to_string(), withheld(x))
+                })
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// How many of `values` have an entry of kind `none`, and how many have no entry.
+fn basis_counts(values: &[BasisValue]) -> (usize, usize) {
+    let kinds = |want: Option<&str>| {
+        (values.iter())
+            .filter(|b| b.entry.as_ref().map(|e| e.kind.as_str()) == want)
+            .count()
+    };
+    (kinds(Some("none")), kinds(None))
+}
+
+/// The `basis` key: the two counts, then each value's path with its entry.
+fn basis_json(values: &[BasisValue]) -> Value {
+    let (none, absent) = basis_counts(values);
+    let values: Vec<Value> = (values.iter())
+        .map(|b| json!({ "path": b.of, "entry": b.entry }))
+        .collect();
+    json!({ "none": none, "absent": absent, "values": values })
+}
+
+/// `basis: <n> values, <n> none, <n> absent`.
+fn basis_line(values: &[BasisValue]) -> String {
+    let (none, absent) = basis_counts(values);
+    let n = values.len();
+    let noun = if n == 1 { "value" } else { "values" };
+    format!("basis: {n} {noun}, {none} none, {absent} absent")
+}
+
 /// `stream: slot <n>, level <level>`.
 pub fn stream_line(a: &Alpha) -> String {
     format!("stream: slot {}, level {}", a.slot, stream::shown(a.level))
@@ -546,6 +593,10 @@ pub fn default_lines(a: &Assessed) -> Vec<String> {
 
 fn indented(lines: Vec<String>) -> String {
     lines.iter().map(|l| format!("  {l}\n")).collect()
+}
+
+pub fn mode_of(a: &Assessed) -> &str {
+    a.value["study"]["mode"].as_str().unwrap_or_default()
 }
 
 fn render(a: &Assessed) -> String {
@@ -580,6 +631,9 @@ fn render(a: &Assessed) -> String {
     }
     if let Some(line) = &a.family_line {
         s.push_str(&format!("{line}\n"));
+    }
+    if mode_of(a) == "confirmatory" {
+        s.push_str(&format!("{}\n", basis_line(&rules::basis_values(&a.value))));
     }
     s.push_str(&format!("spec: {}\n", a.hash));
     s.push_str(&format!("rules: {}\n", identity::rules_sha256()));
@@ -651,6 +705,7 @@ fn render_json(a: &Assessed) -> Result<String, CliError> {
         "plan_stream": a.room,
         "family": a.family_line,
         "recheck": recheck,
+        "basis": basis_json(&rules::basis_values(&withheld(&a.value))),
         "estimate": estimate,
         "derivative_set": derivative,
         "defaults": defaults_json(&a.filled),

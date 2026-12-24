@@ -10,10 +10,10 @@ mod generic;
 mod named;
 pub use generic::{check_generic, safe_key};
 pub use named::{
-    Borrowed, CAP, CURVE, CheckCtx, Curve, CurvePoint, Gates, Lookup, Original, Picked, Power,
-    REPS, StratumInput, Taken, borrowed, carried, check_named, differs_from_lock, estimate_inputs,
-    granted, in_test_log, power, powers, predictions, replicated, selected_by, selection_data,
-    waited_on,
+    BasisEntry, BasisValue, Borrowed, CAP, CURVE, CheckCtx, Curve, CurvePoint, Gates, Lookup,
+    Original, Picked, Power, REPS, StratumInput, Taken, basis_values, borrowed, carried,
+    check_named, differs_from_lock, estimate_inputs, granted, in_test_log, power, powers,
+    predictions, replicated, selected_by, selection_data, waited_on,
 };
 
 /// The records of a box, by study. An `Err` is a log that cannot be read or trusted.
