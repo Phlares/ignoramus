@@ -391,7 +391,7 @@ impl RowView {
         };
         let total: u64 = d[..=tick_index("steal")].iter().sum();
         let own = *d.get(tick_index(name))?;
-        (total > 0).then(|| own as f64 / total as f64)
+        (total > 0).then_some(own as f64 / total as f64)
     }
 }
 

@@ -157,7 +157,7 @@ pub fn report(ctx: &Ctx, id: &str) -> Result<Value, CliError> {
     let wall_seconds = p.cost.wall_seconds;
     let hours = wall_seconds / 3600.0;
     let (cpu_hours, money) = (p.cost.cpu_seconds / 3600.0, p.cost.usd);
-    let per_hour = (done > 0 && hours > 0.0).then(|| done as f64 / hours);
+    let per_hour = (done > 0 && hours > 0.0).then_some(done as f64 / hours);
     let eta = if done >= total {
         Some(0.0)
     } else {
@@ -165,7 +165,7 @@ pub fn report(ctx: &Ctx, id: &str) -> Result<Value, CliError> {
     };
     let budget = &spec.scope.budget;
     let cost = json!({ "cpu_hours": cpu_hours, "wall_hours": hours, "money_usd": money });
-    let fraction = |spent: f64, cap: f64| (cap > 0.0).then(|| spent / cap);
+    let fraction = |spent: f64, cap: f64| Some(spent / cap).filter(|f| f.is_finite());
 
     let blind = spec.access.blind;
     let shown = shown_labels(spec, &spec_hash);
@@ -248,7 +248,7 @@ pub fn report(ctx: &Ctx, id: &str) -> Result<Value, CliError> {
             "wall_hours": fraction(hours, budget.wall_hours),
             "money_usd": fraction(money, budget.money_usd),
         },
-        "cost_rate_usd_per_hour": (hours > 0.0).then(|| money / hours),
+        "cost_rate_usd_per_hour": (hours > 0.0).then_some(money / hours),
         "voided": p.voided,
         "retried": p.retried,
         "unknown_cpu": p.unknown_cpu,
