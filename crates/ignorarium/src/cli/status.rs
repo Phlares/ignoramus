@@ -165,7 +165,7 @@ pub fn report(ctx: &Ctx, id: &str) -> Result<Value, CliError> {
     };
     let budget = &spec.scope.budget;
     let cost = json!({ "cpu_hours": cpu_hours, "wall_hours": hours, "money_usd": money });
-    let fraction = |spent: f64, cap: f64| (cap > 0.0).then_some(spent / cap);
+    let fraction = |spent: f64, cap: f64| Some(spent / cap).filter(|f| f.is_finite());
 
     let blind = spec.access.blind;
     let shown = shown_labels(spec, &spec_hash);
