@@ -537,7 +537,7 @@ fn fit(samples: &[Vec<f64>]) -> Option<Fit> {
         let msw = ssw / (n - k);
         let between = ((ssb / (k - 1.0) - msw) / m0).max(0.0);
         let var = between + msw;
-        (var, (var > 0.0).then(|| between / var))
+        (var, (var > 0.0).then_some(between / var))
     };
     let mean = sum(&means) / k;
     (mean.is_finite() && var.is_finite()).then_some(Fit { mean, var, icc })
