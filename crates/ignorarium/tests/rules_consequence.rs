@@ -282,8 +282,12 @@ fn range_rows_scale_both_ends_toward_the_margins() {
 fn a_row_that_does_not_hold_power_at_is_left_out() {
     // At 0.25 the range is [-1, 1], and `power_at` is its end.
     let c = &even().1;
-    let held: Vec<f64> = ranges(c).rows.iter().map(|r| r.fraction).collect();
-    assert_eq!(held, [1.0, 0.75, 0.5]);
+    let held = |c| -> Vec<f64> { ranges(c).rows.iter().map(|r| r.fraction).collect() };
+    assert_eq!(held(c), [1.0, 0.75, 0.5]);
+    // The same at its upper end.
+    let above = hyp(base(), "claim", json!({ "above": 0.0 }));
+    let c = of(&hyp(above, "power_at", json!(1.0)), &Lender::of(EVEN));
+    assert_eq!(held(&c), [1.0, 0.75, 0.5]);
 }
 
 #[test]
@@ -488,6 +492,14 @@ fn a_quantile_claim_names_lenders_and_no_size() {
     assert_eq!(code.sizes, None);
     assert_eq!(code.sd.pick.as_deref(), Some("arm-a"));
     assert_eq!(code.icc.pick.as_deref(), Some("arm-b"));
+
+    // On a tie, the first listed.
+    for e in lender.estimates() {
+        (e["var"], e["icc"]) = (json!(4.0), json!(0.2));
+    }
+    let code = &of(&plan, &lender).spread[0];
+    assert_eq!(code.sd.pick.as_deref(), Some("arm-a"));
+    assert_eq!(code.icc.pick.as_deref(), Some("arm-a"));
 }
 
 /// A data entry for H1's claim that names hypothesis H1 of study `control`.

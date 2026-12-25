@@ -971,6 +971,19 @@ mod tests {
     }
 
     #[test]
+    fn the_worst_stratum_is_by_mean_where_strata_differ_in_size() {
+        // One unit in the first stratum, ten in the second. Per stratum the first candidate has
+        // means 3 and 0, the second 0 and 1.
+        let one = |units: f64, sums: [f64; 2]| Drawn {
+            clusters: vec![(units, sums.to_vec())],
+            draws: 1,
+        };
+        let strata = [one(1.0, [3.0, 0.0]), one(10.0, [0.0, 10.0])];
+        let mut rng = Rng::from_seed([0; 32]);
+        assert_eq!(picks(&strata, Direction::Lower, &mut rng), [0, 1]);
+    }
+
+    #[test]
     fn a_range_line_counts_the_values_clipped_at_both_ends() {
         let group = RangeGroup {
             stratum: "code".into(),
