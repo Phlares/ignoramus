@@ -287,12 +287,13 @@ pub struct Observed {
 }
 
 /// What `Source::refit` gives: the clusters and units it fitted, as an estimate counts them,
-/// whether the clip moved a unit value, and the fit of the values before (`raw`) and after the
-/// clip, `None` where `estimates` gives none.
+/// the unit values before the clip, whether it moved one, and the fit of the values before
+/// (`raw`) and after the clip, `None` where `estimates` gives none.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Refit {
     pub clusters: u64,
     pub units: u64,
+    pub values: Vec<f64>,
     pub clipped: bool,
     pub raw: Option<Fit>,
     pub fit: Option<Fit>,
@@ -379,21 +380,22 @@ impl Source {
         let h = (self.spec.question.hypotheses.iter())
             .find(|h| h.id == id)
             .ok_or("its plan has no hypothesis its estimate names")?;
-        let mut values = samples(&self.clusters, h, stratum, &self.pairs);
-        let raw = fit(&values);
+        let mut samples = samples(&self.clusters, h, stratum, &self.pairs);
+        let (raw, values) = (fit(&samples), samples.concat());
         let mut clipped = false;
         // Not `clamp`, which panics on a reversed range.
-        for x in values.iter_mut().flatten() {
+        for x in samples.iter_mut().flatten() {
             let inside = x.max(lo).min(hi);
             clipped |= inside != *x;
             *x = inside;
         }
         Ok(Refit {
-            clusters: values.len() as u64,
-            units: values.iter().map(Vec::len).sum::<usize>() as u64,
+            clusters: samples.len() as u64,
+            units: values.len() as u64,
+            values,
             clipped,
             raw,
-            fit: fit(&values),
+            fit: fit(&samples),
         })
     }
 }

@@ -384,7 +384,10 @@ fn a_table_is_charged_to_every_call_that_reads_it() {
     let full = 100_000_000;
     let past = || Err(Error::Parameter("work"));
     assert_eq!(staged(&plan, full, SEED), past());
-    assert_eq!(tables(&plan, full, SEED).map(|_| ()), past().map(|_: f64| ()));
+    assert_eq!(
+        tables(&plan, full, SEED).map(|_| ()),
+        past().map(|_: f64| ())
+    );
     let small = tables(&plan, 400, SEED).unwrap();
     assert_eq!(staged_on(&plan, &small, full, SEED), past());
 }

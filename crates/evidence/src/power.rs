@@ -491,8 +491,9 @@ fn staged_run(
         return Err(Error::Parameter("tables"));
     }
     let drew = tables.0.iter().map(|t| t.drew);
-    (std::iter::once(work(&whole, reps)).chain(drew))
-        .try_fold(0, |mut spent, values| charge(&mut spent, values).map(|()| spent))?;
+    (std::iter::once(work(&whole, reps)).chain(drew)).try_fold(0, |mut spent, values| {
+        charge(&mut spent, values).map(|()| spent)
+    })?;
     let mut rng = Rng::from_seed(seed);
     let (mut passed, mut stopped, mut crossed) = (0, 0, 0);
     for _ in 0..reps {
