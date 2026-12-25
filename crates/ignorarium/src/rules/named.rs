@@ -20,7 +20,9 @@ use crate::prior::{PriorUse, Seen, same_data};
 use crate::records::{self, Record};
 use crate::schedule::{self, ROW_CAP};
 use crate::seed::seed;
-use crate::spec::model::{Claim, Outcome, Replicates, SELECTED, Scalar, Spec, StatisticSpec};
+use crate::spec::model::{
+    Claim, Outcome, Replicates, SELECTED, Scalar, SelectionRule, Spec, StatisticSpec,
+};
 use crate::store::{Store, is_digest};
 use crate::stream::{self, LogName};
 use evidence::claim::{Bound, Statistic};
@@ -134,6 +136,7 @@ const NAMED: &[(&str, NamedFn)] = &[
     ("units-declared", units_declared),
     ("row-cap", row_cap),
     ("selection-stage", selection_stage),
+    ("selection-pooled", selection_pooled),
     ("reserve-declared", reserve_declared),
     ("reserve-pinned", reserve_pinned),
     ("reserve-strata", reserve_strata),
@@ -2858,6 +2861,21 @@ fn selection_stage(spec: &Value, _: &CheckCtx, pat: &str) -> Vec<Hit> {
         "design.conditions[*].id" => flag(spec, pat, |v| v.as_str() == Some(SELECTED)),
         _ => vec![],
     }
+}
+
+/// W-SEL-001 at `<h>.contrast`: the hypothesis claims two or more strata on `selected`, and the
+/// selection rule ranks the candidates over all strata at once.
+fn selection_pooled(spec: &Value, _: &CheckCtx, pat: &str) -> Vec<Hit> {
+    let rule = serde_json::from_value(spec["design"]["selection"]["rule"].clone());
+    let pools = match rule {
+        Ok(SelectionRule::BestMean) => true,
+        Err(_) => false,
+    };
+    flag_child(spec, pat, |h, contrast| {
+        let strata: BTreeSet<&str> = groups_of(h).into_iter().flatten().collect();
+        let selected = contrast.is_some_and(|c| c.get(SELECTED).is_some());
+        pools && has_claim(h) && strata.len() >= 2 && selected
+    })
 }
 
 // ---- reserve inputs and the re-size ----

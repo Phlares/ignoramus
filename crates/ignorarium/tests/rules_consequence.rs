@@ -8,6 +8,7 @@ use evidence::power::{
     CAP, Plan, Staged, StagedStratum, Stratum, clusters_needed, simulate, staged,
 };
 use evidence::rng::Rng;
+use ignorarium::diag::Severity;
 use ignorarium::rules::{
     self, CheckCtx, Consequence, Cost, Forecast, GroupShare, MarginShare, Power, Ranges, Shown,
     Size, SpreadSizes,
@@ -528,7 +529,10 @@ fn shares(m: Option<Shown<Vec<MarginShare>>>) -> Vec<MarginShare> {
 
 #[test]
 fn a_margin_prints_as_a_share_of_the_named_controls_cost() {
-    let log = costs(vec![cost("code"), cost("article")]);
+    // The control's own H2 is another cost, which the entry does not name.
+    let mut other = cost("code");
+    (other["hypothesis"], other["mean"]) = (json!("H2"), json!(3.0));
+    let log = costs(vec![cost("code"), cost("article"), other]);
     let all = shares(margin(json!({ "below": 0.5 }), control_entry(), Some(log)));
     let [m] = &all[..] else { panic!("{all:?}") };
     assert_eq!(m.margin, 0.5);
@@ -788,4 +792,47 @@ fn a_plan_without_a_selected_contrast_has_no_forecast() {
     let c = of(&plan, &Lender::of(&EVEN[..1]));
     assert_eq!(c.selection, None);
     assert_eq!(c.at_lender[0].pick, None);
+}
+
+/// The (code, path, severity) of each W-SEL-001 on `plan`.
+fn pooled_warnings(plan: &Value) -> Vec<(String, Severity)> {
+    let dir = TempDir::new().unwrap();
+    let ctx = CheckCtx {
+        records: Box::new(Lender::of(EVEN).in_memory()),
+        ..CheckCtx::empty(dir.path())
+    };
+    (rules::check_named(plan, rules::builtin(), &ctx).into_iter())
+        .filter(|d| d.code == "W-SEL-001")
+        .map(|d| (d.path, d.severity))
+        .collect()
+}
+
+#[test]
+fn a_pooling_rule_warns_at_a_claim_over_two_strata() {
+    let want = (
+        "question.hypotheses[0].contrast".to_string(),
+        Severity::Warning,
+    );
+    assert_eq!(pooled_warnings(&base()), [want]);
+}
+
+#[test]
+fn nothing_else_warns() {
+    let mut claimless = base();
+    let h = claimless["question"]["hypotheses"][0]
+        .as_object_mut()
+        .unwrap();
+    h.remove("claim").unwrap();
+    let mut other_rule = base();
+    other_rule["design"]["selection"]["rule"] = json!("worst-stratum");
+    for plan in [
+        hyp(base(), "strata", json!(["code"])),
+        hyp(base(), "strata", json!(["code", "code"])),
+        hyp(base(), "strata", json!([])),
+        hyp(base(), "contrast", json!({ "arm-a": 1.0 })),
+        claimless,
+        other_rule,
+    ] {
+        assert_eq!(pooled_warnings(&plan), [], "{plan}");
+    }
 }

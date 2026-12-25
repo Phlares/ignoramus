@@ -61,10 +61,12 @@ fn with_box(dir: &Path, b: common::Studies) -> CheckCtx {
     }
 }
 
-/// `d` without W-BAS-001: the tests of this file are about the other rules, and its plans
-/// state no basis.
+/// `d` without W-BAS-001 and W-SEL-001: the tests of this file are about the other rules. Its
+/// plans state no basis, and some select over the strata they claim.
 fn quiet(d: Vec<Diagnostic>) -> Vec<Diagnostic> {
-    d.into_iter().filter(|x| x.code != "W-BAS-001").collect()
+    (d.into_iter())
+        .filter(|x| !["W-BAS-001", "W-SEL-001"].contains(&x.code.as_str()))
+        .collect()
 }
 
 fn named(spec: &Value, dir: &Path) -> Vec<Diagnostic> {
@@ -2819,6 +2821,7 @@ fn the_named_rules_are_the_expected_set_and_rows_cover_the_pure_ones() {
         "E-UNT-001",
         "E-UNT-002",
         "E-SEL-001",
+        "W-SEL-001",
         "E-TYP-001",
         "E-HYP-001",
         "E-HYP-002",
@@ -2843,7 +2846,8 @@ fn the_named_rules_are_the_expected_set_and_rows_cover_the_pure_ones() {
     // the stream and the box records, E-FAM-006 the box records and the plan log, and
     // W-FAM-002 the follow-on specs, and E-CNF-007 the box records and the store:
     // tests/family.rs. E-RPL-001 to E-RPL-003 have their own tests at the end of this file.
-    // The basis rules have theirs in tests/rules_basis.rs.
+    // The basis rules have theirs in tests/rules_basis.rs, W-SEL-001 in
+    // tests/rules_consequence.rs.
     let in_rows: BTreeSet<String> = faults()
         .iter()
         .flat_map(|r| r.want.iter().map(|w| w.0.to_string()))
@@ -2854,6 +2858,7 @@ fn the_named_rules_are_the_expected_set_and_rows_cover_the_pure_ones() {
             !matches!(
                 c.as_str(),
                 "W-BAS-001"
+                    | "W-SEL-001"
                     | "E-BAS-001"
                     | "E-CNF-005"
                     | "E-CNF-007"

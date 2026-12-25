@@ -3513,3 +3513,11 @@ fn review_prints_the_selection_forecast() {
     let want = "  - Selection forecast: not shown (The claim is not on a mean, so the gate reads no unit values).\n";
     assert!(page.contains(want), "{page}");
 }
+
+#[test]
+fn a_pooling_rule_warns_and_changes_no_exit_code() {
+    // The claim against 0.5 passes the power gate, so the plan has warnings alone.
+    let (_d, home, spec) = borrowing(common::EVEN, |dir| against_control(dir, "H1"));
+    let out = check_out(&home, &spec, 0);
+    assert!(out.contains("warning[W-SEL-001]"), "{out}");
+}
