@@ -1919,3 +1919,17 @@ fn a_unit_without_every_candidate_is_no_part_of_a_draw() {
         [vec![vec![2.0], vec![6.0]], vec![vec![7.0]]]
     );
 }
+
+#[test]
+fn a_selection_cluster_of_the_lender_is_no_part_of_a_draw() {
+    let arms: common::Arms = &[("code", &[&[[1.0, 2.0]], &[[3.0, 4.0]], &[[5.0, 6.0]]])];
+    let mut lender = common::Lender::of(arms);
+    lender.plan["inputs"][1]["role"] = json!("selection");
+    let text = toml::to_string(&lender.plan).unwrap();
+    let hash = ignorarium::spec::parse(text.as_bytes()).unwrap().hash;
+    lender.bodies[0].1["spec_hash"] = json!(hash);
+    let records = common::records_for("pilot", &lender.bodies);
+    let source = Source::read(text.as_bytes(), &records, None).unwrap();
+    let units = source.complete_units("ppl-ratio", &["arm-a", "arm-b"], "code");
+    assert_eq!(units, [vec![vec![1.0, 2.0]], vec![vec![5.0, 6.0]]]);
+}
