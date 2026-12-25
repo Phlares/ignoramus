@@ -4,7 +4,7 @@ Date: 2026-11-15. Decided. Built: the basis, and the consequence prints in `chec
 
 Amended: 2026-12-23. The basis is built: a spec lists it under `[[basis]]`, `W-BAS-001` warns and `E-BAS-001` refuses an entry that is not well formed. One list of kinds serves every value: `published`, `data`, `argument`, `none`. The kind `none` now means a choice with no reason on file; a written reason with no outside source is `argument`. The counts under Evidence use the first meaning of `none`: a stated judgment with no source.
 
-Amended: 2026-12-24. The consequence prints are built (#75, #76). For each hypothesis that the power gate simulates, `check --json` and `review` print them; `check` in text form does not. The selection print before registration is a forecast: it resamples the clusters of the lending study, not the study's own selection units. It covers `best-mean` and a second rule, best worst stratum, which a plan still cannot ask for. `W-SEL-001` warns when `best-mean` picks for a hypothesis that claims two or more strata. The record now sets three constants.
+Amended: 2026-12-24. The consequence prints are built (#75, #76). For each hypothesis that the power gate simulates, `check --json` and `review` print them; `check` in text form does not. The selection print before registration is a forecast: it resamples the clusters of the lending study, not the study's own selection units. It covers `best-mean` and a second rule, best worst stratum, which a plan still cannot ask for. `W-SEL-001` warns when `best-mean` picks for a hypothesis that claims two or more strata. The margin print reads the claim's `[[basis]]` entry of kind `data` that names a study and a hypothesis. It does not read `question.negative_control`. The spread print has one row per stratum, for the estimate the gate kept. A claim on a quantile gets no interval and no size. The record now sets three constants.
 
 A spec declares its design values as bare numbers: the margin of a claim, `power_at`, `design.power`, the range of a mean. The box reads each number and nothing about its origin. The gate prints one power and one size from them. Two mechanisms now serve every such value.
 
@@ -32,7 +32,7 @@ Evidence. The first confirmatory study and the three planned after it. Each numb
 - The gate printed power 0.98 at `power_at`. At the lending study's estimate the chance of a pass was 0.00, for the pick and for each of the four other candidates. For a planted pass (the litmus `good` arm) it was 1.00, and 0.985 to 1.00 over the interval.
 - Two specs held `power = 0.95` where the reason on file was 0.95 per stratum over four strata. The box reads 0.95 as the joint target, which is 0.987 per stratum.
 - The first study's ceiling sat 0.654 above the margin, and one stratum needed 276 clusters. Ceilings 0.400 and 0.300 above the margin need 174 and 135. Of 2,560 units, none clips at any of the three.
-- On 8 selection units, the pick won 57% of 10,000 resamples.
+- On 8 selection clusters (4 texts per stratum), the pick won 57% of 10,000 resamples.
 - The lending study had 5 clusters per stratum. In one stratum the 95% interval of its icc ran from 0 to 0.66. Over the interval of the spread, the size ran from about 270 to about 420 clusters. The gate had borrowed the spread of the candidate with the largest sd, not that of the pick.
 
 Why:
