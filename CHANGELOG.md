@@ -7,7 +7,19 @@ One section per version, newest first. The release notes of a version are a copy
 - A plan can state where these design values came from, in a `[[basis]]` list: the claim, `power_at` and mean statistic of each hypothesis with a claim, and `design.power`.
   - `check` warns when a confirmatory plan leaves a basis out or gives `none` (`W-BAS-001`). In any plan it refuses an entry that is not well formed (`E-BAS-001`; `E-TYP-001` for a value of the wrong type; `E-KEY-001` for an unknown key).
   - For a confirmatory plan, `check` prints the counts. For any plan, `review` prints each value beside its basis.
-- `check --json` has a new key, `basis`. Its schema number stays 1.
+- `check --json` and `review` show what the declared values of a plan lead to, for each hypothesis that the power gate simulates:
+  - the power in each stratum on its own;
+  - the chance to pass if the truth is the lending study's estimate, and at both ends of that estimate's 95% interval;
+  - the clusters each stratum needs at four ranges of the statistic, and how many of the lending study's values each range clips;
+  - where the borrowed spread comes from, its 95% interval, and the clusters needed over that interval;
+  - the margin as a share of a control's cost, when the claim's `[[basis]]` entry has the kind `data` and names a study and a hypothesis;
+  - for a plan with a selection stage, how often each candidate would win on clusters drawn from the lending study, and the chance that the pick passes.
+
+  A number that cannot be computed shows its reason. No rule reads these numbers and no exit code depends on them. `check` in text form does not show them.
+- `check` warns when `best-mean` picks a candidate for a hypothesis that claims two or more strata (`W-SEL-001`).
+- `review` prints the study and the hypothesis that a `data` entry of `[[basis]]` names.
+- `check --json` has two new keys: `basis`, and `consequence` in each item of `power`. Its schema number stays 1.
+- For a plan with a re-size, `check --json` and `review` are faster, because the power curve now computes the re-size table once. On one machine, a plan with 42 confirmation and 2,933 reserve clusters took 73 s with the new prints, where the last build took 205 s. A plan with no re-size takes longer than before, because of the new prints.
 - The hash of the rules is new. A plan that sets `pins.rule_base` must take the new hash.
 
 ## 0.1.0 - 2026-12-24

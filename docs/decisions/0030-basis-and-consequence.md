@@ -1,8 +1,10 @@
 # 0030 A basis for declared values, and the gate prints their consequence
 
-Date: 2026-11-15. Decided. Built: the basis. Not built: the consequence prints, and the basis on the card.
+Date: 2026-11-15. Decided. Built: the basis, and the consequence prints in `check --json` and `review`. Not built: the consequences and the basis in the records and on the card.
 
 Amended: 2026-12-23. The basis is built: a spec lists it under `[[basis]]`, `W-BAS-001` warns and `E-BAS-001` refuses an entry that is not well formed. One list of kinds serves every value: `published`, `data`, `argument`, `none`. The kind `none` now means a choice with no reason on file; a written reason with no outside source is `argument`. The counts under Evidence use the first meaning of `none`: a stated judgment with no source.
+
+Amended: 2026-12-24. The consequence prints are built (#75, #76). For each hypothesis that the power gate simulates, `check --json` and `review` print them; `check` in text form does not. The selection print before registration is a forecast: it resamples the clusters of the lending study, not the study's own selection units. It covers `best-mean` and a second rule, best worst stratum, which a plan still cannot ask for. `W-SEL-001` warns when `best-mean` picks for a hypothesis that claims two or more strata. The record now sets three constants.
 
 A spec declares its design values as bare numbers: the margin of a claim, `power_at`, `design.power`, the range of a mean. The box reads each number and nothing about its origin. The gate prints one power and one size from them. Two mechanisms now serve every such value.
 
@@ -51,12 +53,15 @@ Case against:
 
 What failure this prevents: a confirmatory study registered with a printed power of 0.98. Its lending study's estimates gave it no chance of a pass. It ran 5,319 rows and ended "not shown". No record said that the assumed truth had no source.
 
-Constants: none. This record sets no value.
+Constants:
+
+- interval level = 0.95, two-sided (`INTERVAL`). Basis: the hand test of 2026-11-15 used it, and a 95% t interval is a common default. Rule for change: a dated amendment. The interval sizes nothing, so a change affects no study.
+- resamples of a selection forecast = 10,000 (`RESAMPLES`). Basis: a share then has a 95% half-width under 0.01. Rule for change: the same.
+- ranges shown = 1, 0.75, 0.5 and 0.25 of the distance from the margins to the ends of the declared range (`RANGES`). Basis: a choice with no source. The box fixes the four, so an author cannot choose which ranges are shown. Rule for change: the same.
 
 Open:
 
-- A second selection rule (best worst stratum) waits for a simulation at borrowed estimates (#75).
-- This record sets no value.
+- A second selection rule (best worst stratum) waits for a decision (#75). The selection forecast shows what it would pick from the lending study.
 
 Sources:
 
@@ -66,3 +71,6 @@ Sources:
 - Lakens and others, "Justify your alpha": state the reason for a design value before the data. https://eprints.whiterose.ac.uk/id/eprint/128599/8/Justify%20Your%20Alpha.pdf
 - Power when all of G no-worse-than tests must pass: 1 − β/G per test. https://ar5iv.labs.arxiv.org/html/2402.11609
 - An icc from one pilot of a cluster trial is too imprecise to size the main trial alone. https://www.ebi.ac.uk/europepmc/webservices/rest/PMC10507981/fullTextXML
+- Inspect, documentation of its metrics: the default interval of a mean is a 95% Student-t interval, on clusters minus 1 degrees of freedom when the scores have clusters. https://inspect.aisi.org.uk/metrics.html.md
+- Idrissi and others, on classifiers with groups: choosing by average instead of worst-group validation accuracy lowered worst-group test accuracy by 10.4 to 24.4 points. https://arxiv.org/html/2110.14503
+- A study of shortcut learning in classifiers: choice by pooled validation accuracy gave a worst-group test accuracy below 10% on 4 of 9 datasets; with 2 validation samples per small group, a choice by group accuracy was unstable. https://arxiv.org/html/2604.04518
