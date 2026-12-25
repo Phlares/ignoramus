@@ -8,6 +8,7 @@ pub mod claim;
 pub mod elond;
 pub mod eprocess;
 pub mod power;
+pub mod quantile;
 pub mod rng;
 pub mod scan;
 pub mod sim;
