@@ -3242,6 +3242,7 @@ fn check_json_holds_a_consequence_per_power_and_the_schema_names_it() {
         ("/power/0/consequence", "range"),
         ("/power/0/consequence", "spread"),
         ("/power/0/consequence", "margin"),
+        ("/power/0/consequence", "selection"),
         ("/power/0/consequence/at_lender/0/power", "low"),
     ] {
         let mut cut = v.clone();
@@ -3485,4 +3486,30 @@ fn both_prints_show_the_study_a_data_entry_names() {
         assert!(!out.contains(&t), "{out}");
     }
     assert!(page.contains("hypothesis (withheld: E-SEC-001)."), "{page}");
+}
+
+#[test]
+fn review_prints_the_selection_forecast() {
+    let (_d, home, spec) = borrowing(common::EVEN, even);
+    let c = check_json(&home, &spec, 1)["power"][0]["consequence"].clone();
+    let passes = |rule: usize| cut(&c["selection"]["rules"][rule]["passes"]);
+    let want = format!(
+        "  - Selection forecast, 10000 resamples of the lender's clusters (code: 3 of 4, 2 units each, the plan takes 2; article: 3 of 4, 2 units each, the plan takes 2):
+    - best-mean picks arm-a 1.00, arm-b 0.00; its pick passes with chance {}.
+    - worst-stratum picks arm-a 0.00, arm-b 1.00; its pick passes with chance {}. The plan cannot ask for this rule.
+    - The same lender values choose the pick and give its chance, so both chances lean high.\n",
+        passes(0),
+        passes(1)
+    );
+    let page = section(&home, &spec, "Consequences");
+    assert!(page.contains(&want), "{want}{page}");
+    let quantile = |dir: &Path| {
+        let mut plan = even(dir);
+        plan["question"]["hypotheses"][0]["statistic"] = json!({ "quantile": 0.5 });
+        plan
+    };
+    let (_d, home, spec) = borrowing(common::EVEN, quantile);
+    let page = section(&home, &spec, "Consequences");
+    let want = "  - Selection forecast: not shown (The claim is not on a mean, so the gate reads no unit values).\n";
+    assert!(page.contains(want), "{page}");
 }

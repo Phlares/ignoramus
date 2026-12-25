@@ -268,7 +268,9 @@
     },
     "consequence": {
       "type": "object",
-      "required": ["per_group", "at_lender", "range", "spread", "margin"],
+      "required": [
+        "per_group", "at_lender", "range", "spread", "margin", "selection"
+      ],
       "properties": {
         "per_group": {
           "type": "object",
@@ -319,6 +321,58 @@
               }
             }
           }
+        },
+        "selection": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/leftOut" },
+            {
+              "type": "object",
+              "required": ["resamples", "strata", "rules"],
+              "properties": {
+                "resamples": { "$ref": "#/$defs/count" },
+                "strata": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "stratum", "lender_clusters", "lender_units_per_cluster", "plan_clusters",
+                      "plan_units_per_cluster"
+                    ],
+                    "properties": {
+                      "stratum": { "type": "string" },
+                      "lender_clusters": { "$ref": "#/$defs/count" },
+                      "lender_units_per_cluster": { "type": "number" },
+                      "plan_clusters": { "$ref": "#/$defs/count" },
+                      "plan_units_per_cluster": { "type": "number" }
+                    }
+                  }
+                },
+                "rules": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["rule", "wins", "passes"],
+                    "properties": {
+                      "rule": { "type": "string" },
+                      "wins": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": ["pick", "share"],
+                          "properties": {
+                            "pick": { "type": "string" },
+                            "share": { "type": "number" }
+                          }
+                        }
+                      },
+                      "passes": { "$ref": "#/$defs/powerShown" }
+                    }
+                  }
+                }
+              }
+            }
+          ]
         },
         "margin": {
           "oneOf": [

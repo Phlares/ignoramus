@@ -173,22 +173,32 @@ pub fn select(spec: &Spec, rows: &[Record]) -> Result<Selection, String> {
             mean,
         });
     }
-    let better = |a: f64, b: f64| match outcome.direction {
-        Direction::Lower => a < b,
-        Direction::Higher => a > b,
-    };
-    let best = (candidates.iter())
-        .reduce(|best, c| if better(c.mean, best.mean) { c } else { best })
-        .ok_or("the selection stage lists no candidate")?;
+    let means: Vec<f64> = candidates.iter().map(|c| c.mean).collect();
+    let best = best(&means, outcome.direction).ok_or("the selection stage lists no candidate")?;
     Ok(Selection {
         metric: outcome.id.clone(),
         rule: stage.rule,
         direction: outcome.direction,
-        selected: best.id.clone(),
+        selected: candidates[best].id.clone(),
         units: complete.iter().map(|(u, _)| u.to_string()).collect(),
         complete_units: complete.len() as u64,
         incomplete_units: (units.len() - complete.len()) as u64,
         candidates,
+    })
+}
+
+/// The index of the best of `means` in `direction`; the first listed wins a tie.
+pub(crate) fn best(means: &[f64], direction: Direction) -> Option<usize> {
+    let better = |a: f64, b: f64| match direction {
+        Direction::Lower => a < b,
+        Direction::Higher => a > b,
+    };
+    (0..means.len()).reduce(|best, i| {
+        if better(means[i], means[best]) {
+            i
+        } else {
+            best
+        }
     })
 }
 
@@ -397,6 +407,31 @@ impl Source {
             raw,
             fit: fit(&samples),
         })
+    }
+
+    /// Per confirmation or reserve cluster in `stratum` (all for `""`), the paired values of
+    /// `outcome` of each unit that has one for every one of `conditions`, in their order. A
+    /// cluster with no such unit is left out.
+    pub fn complete_units(
+        &self,
+        outcome: &str,
+        conditions: &[&str],
+        stratum: &str,
+    ) -> Vec<Vec<Vec<f64>>> {
+        (self.clusters.iter())
+            .filter(|c| c.role != Role::Selection)
+            .filter(|c| stratum.is_empty() || c.stratum == stratum)
+            .map(|c| -> Vec<Vec<f64>> {
+                let units = c.picked.iter().map(|&i| units::key(&c.path, i));
+                let values = |unit: String| {
+                    (conditions.iter())
+                        .map(|cond| self.pairs.get(&unit, cond, outcome))
+                        .collect()
+                };
+                units.filter_map(values).collect()
+            })
+            .filter(|units| !units.is_empty())
+            .collect()
     }
 }
 

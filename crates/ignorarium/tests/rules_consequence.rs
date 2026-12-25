@@ -9,8 +9,8 @@ use evidence::power::{
 };
 use evidence::rng::Rng;
 use ignorarium::rules::{
-    self, CheckCtx, Consequence, Cost, GroupShare, MarginShare, Power, Ranges, Shown, Size,
-    SpreadSizes,
+    self, CheckCtx, Consequence, Cost, Forecast, GroupShare, MarginShare, Power, Ranges, Shown,
+    Size, SpreadSizes,
 };
 use ignorarium::seed::seed;
 use serde_json::{Value, json};
@@ -660,4 +660,132 @@ fn an_entry_of_another_kind_or_without_from_prints_no_share() {
         let log = costs(vec![cost("code"), cost("article")]);
         assert_eq!(margin(json!({ "below": 0.5 }), entry, Some(log)), None);
     }
+}
+
+fn forecast(c: &Consequence) -> &Forecast {
+    match &c.selection {
+        Some(Shown::Is(f)) => f,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn wins<'a>(f: &'a Forecast, rule: &str) -> Vec<(&'a str, f64)> {
+    let r = f.rules.iter().find(|r| r.rule == rule).unwrap();
+    r.wins.iter().map(|w| (&*w.pick, w.share)).collect()
+}
+
+fn passes(f: &Forecast, rule: &str) -> f64 {
+    is(&f.rules.iter().find(|r| r.rule == rule).unwrap().passes)
+}
+
+/// The pass chance at the lender's mean with `pick`.
+fn at_mean(c: &Consequence, pick: &str) -> f64 {
+    let a = c.at_lender.iter().find(|a| a.pick.as_deref() == Some(pick));
+    is(&a.unwrap().power.at)
+}
+
+#[test]
+fn the_two_rules_part_when_the_best_mean_has_the_worst_stratum() {
+    // Pooled, arm-a has mean -1 and arm-b -0.75; in article arm-a has 1. Every resample of
+    // equal clusters is the same.
+    let c = &even().1;
+    let f = forecast(c);
+    assert_eq!(f.resamples, 10_000);
+    assert_eq!(wins(f, "best-mean"), [("arm-a", 1.0), ("arm-b", 0.0)]);
+    assert_eq!(wins(f, "worst-stratum"), [("arm-a", 0.0), ("arm-b", 1.0)]);
+    assert_eq!(passes(f, "best-mean"), at_mean(c, "arm-a"));
+    assert_eq!(passes(f, "worst-stratum"), at_mean(c, "arm-b"));
+    assert!(passes(f, "worst-stratum") > 0.0);
+    let s = &f.strata[0];
+    assert_eq!(
+        (&*s.stratum, s.lender_clusters, s.plan_clusters),
+        ("code", 4, 3)
+    );
+    assert_eq!(
+        (s.lender_units_per_cluster, s.plan_units_per_cluster),
+        (2.0, 2.0)
+    );
+}
+
+/// Two clusters of one stratum: arm-a is better by 1 in the first and worse by 1 in the second.
+const SPLIT: Arms = &[(
+    "code",
+    &[&[[-2.0, -1.0], [-1.0, 0.0]], &[[-1.0, -2.0], [0.0, -1.0]]],
+)];
+
+#[test]
+fn a_share_counts_resamples_and_a_tie_goes_to_the_first_listed() {
+    // Two draws of the two clusters: arm-a wins on (1, 1) and on both ties, 3 of 4.
+    let c = of(&plan_of(SPLIT, 2, &[40], 0), &Lender::of(SPLIT));
+    let f = forecast(&c);
+    let [(_, a), (_, b)] = wins(f, "best-mean")[..] else {
+        panic!("{f:?}")
+    };
+    // Three simulation errors.
+    assert!((a - 0.75).abs() < 0.013, "{a}");
+    near(a + b, 1.0);
+    let want = a * at_mean(&c, "arm-a") + b * at_mean(&c, "arm-b");
+    near(passes(f, "best-mean"), want);
+    // With one stratum both rules pick alike.
+    assert_eq!(wins(f, "worst-stratum"), wins(f, "best-mean"));
+    // The same spec gives the same forecast.
+    assert_eq!(
+        c.selection,
+        of(&plan_of(SPLIT, 2, &[40], 0), &Lender::of(SPLIT)).selection
+    );
+}
+
+#[test]
+fn a_metric_where_higher_is_better_turns_both_rules() {
+    let mut plan = base();
+    plan["outcomes"][0]["direction"] = json!("higher");
+    let c = of(&plan, &Lender::of(EVEN));
+    let f = forecast(&c);
+    // The worst stratum is now the lowest: -3 for arm-a, -0.75 for arm-b.
+    assert_eq!(wins(f, "best-mean"), [("arm-a", 0.0), ("arm-b", 1.0)]);
+    assert_eq!(wins(f, "worst-stratum"), [("arm-a", 0.0), ("arm-b", 1.0)]);
+}
+
+#[test]
+fn a_forecast_it_cannot_compute_says_why() {
+    let why = |plan: &Value, arms: Arms| of(plan, &Lender::of(arms)).selection;
+    let quantile = hyp(base(), "statistic", json!({ "quantile": 0.5 }));
+    let reason = "The claim is not on a mean, so the gate reads no unit values.";
+    assert_eq!(why(&quantile, EVEN), Some(left_out(reason)));
+
+    let mut other = base();
+    let mut second = other["outcomes"][0].clone();
+    second["id"] = json!("other");
+    other["outcomes"].as_array_mut().unwrap().push(second);
+    other["design"]["selection"]["metric"] = json!("other");
+    let reason = "The selection metric is not this hypothesis's outcome.";
+    assert_eq!(why(&other, EVEN), Some(left_out(reason)));
+
+    const NONE: f64 = f64::NAN;
+    let apart: Arms = &[(
+        "code",
+        &[&[[-1.0, NONE], [0.0, NONE], [NONE, -1.0], [NONE, 0.0]] as &[_]; 4],
+    )];
+    let reason = "Study pilot has no unit with a value for every candidate in stratum code.";
+    assert_eq!(
+        why(&plan_of(apart, 3, &[40], 0), apart),
+        Some(left_out(reason))
+    );
+
+    let reason = "The plan has no selection cluster.";
+    let none = plan_of(&EVEN[..1], 0, &[40], 0);
+    assert_eq!(why(&none, &EVEN[..1]), Some(left_out(reason)));
+}
+
+#[test]
+fn a_plan_without_a_selected_contrast_has_no_forecast() {
+    let mut plan = hyp(
+        plan_of(&EVEN[..1], 3, &[40], 0),
+        "contrast",
+        json!({ "arm-a": 1.0 }),
+    );
+    plan["design"]["confirmation"]["conditions"] = json!(["selected", "arm-a"]);
+    let c = of(&plan, &Lender::of(&EVEN[..1]));
+    assert_eq!(c.selection, None);
+    assert_eq!(c.at_lender[0].pick, None);
 }

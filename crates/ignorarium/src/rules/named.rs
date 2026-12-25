@@ -1653,7 +1653,12 @@ fn inside_range(h: &Value, margins: &[f64]) -> bool {
 /// read counts on its own. An input with no units is not counted: E-UNT-001 reports it.
 /// Confirmation clusters come in spec order; reserve clusters in the order the schedule runs
 /// them: by stratum, then pin, then path.
-fn clusters_of<'a>(spec: &'a Value, ctx: &CheckCtx, of: &str, per: u64) -> Vec<(&'a str, u32)> {
+pub(super) fn clusters_of<'a>(
+    spec: &'a Value,
+    ctx: &CheckCtx,
+    of: &str,
+    per: u64,
+) -> Vec<(&'a str, u32)> {
     let mut seen = Seen::default();
     let mut clusters = vec![];
     for (_, input) in nodes(spec, "inputs[*]") {
@@ -1679,6 +1684,13 @@ fn clusters_of<'a>(spec: &'a Value, ctx: &CheckCtx, of: &str, per: u64) -> Vec<(
     (clusters.into_iter())
         .map(|(stratum, _, units)| (stratum, units))
         .collect()
+}
+
+/// `design.units_per_cluster`; 1 when it is unusable.
+pub(super) fn planned_units(spec: &Value) -> u64 {
+    (val(spec, "design.units_per_cluster").and_then(Value::as_u64))
+        .filter(|m| *m >= 1)
+        .unwrap_or(1)
 }
 
 /// The units of each of `clusters` (`clusters_of`) in `stratum`; every one for the pooled
@@ -2070,9 +2082,7 @@ fn loan(spec: &Value, hyp: &Value, ctx: &CheckCtx) -> Option<Result<Loan, Lookup
     let estimates: Vec<(String, Estimate)> = (study.results.iter())
         .filter_map(|r| Some((records::hash(r), Estimate::of(r)?)))
         .collect();
-    let per = (val(spec, "design.units_per_cluster").and_then(Value::as_u64))
-        .filter(|m| *m >= 1)
-        .unwrap_or(1);
+    let per = planned_units(spec);
     let confirmation = clusters_of(spec, ctx, "confirmation", per);
     let quantile = matches!(statistic, Some(Ok(None)));
     let mut out = Vec::new();
