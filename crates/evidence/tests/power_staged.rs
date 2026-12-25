@@ -1,7 +1,7 @@
 use evidence::claim::{Bound, Statistic};
 use evidence::power::{
     CAP, Plan, Shares, Staged, StagedStratum, Stratum, WORK, blinded_sd, clusters_needed,
-    resize_count, simulate, staged, staged_detail, staged_detail_by,
+    resize_count, simulate, staged, staged_detail, staged_detail_by, staged_on, tables,
 };
 use evidence::rng::Rng;
 use evidence::{Error, Tail};
@@ -328,4 +328,63 @@ fn a_bad_staged_plan_is_refused() {
     // The replicates and the table share one budget: here the replicates take it all (1,000
     // values per cluster), and the table's first search would draw more.
     check(&|d| median(d, 999, 999), 1_000_000, "work");
+}
+
+/// Two strata of unequal size, sized at -1.
+fn two_unequal_strata() -> Staged {
+    design(vec![stratum(8, 40), stratum(12, 60)])
+}
+
+/// `d` with every stratum's data drawn about `mean`; the re-size still assumes `size_at`.
+fn at_mean(d: &Staged, mean: f64) -> Staged {
+    let mut d = d.clone();
+    for s in &mut d.strata {
+        s.unit_mean = mean;
+    }
+    d
+}
+
+#[test]
+fn one_table_serves_every_truth_and_every_cut() {
+    let plan = two_unequal_strata();
+    let all = tables(&plan, 400, SEED).unwrap();
+    let mut powers = vec![];
+    for mean in [-1.0, -0.8, -0.6] {
+        let at = at_mean(&plan, mean);
+        let power = staged_on(&at, &all, 400, SEED);
+        assert_eq!(power, staged(&at, 400, SEED));
+        powers.push(power.unwrap());
+    }
+    assert!(
+        powers[0] > powers[1] && powers[1] > powers[2] && powers[2] > 0.0,
+        "{powers:?}"
+    );
+    for i in [0, 1] {
+        let cut = Staged {
+            strata: vec![plan.strata[i].clone()],
+            ..plan.clone()
+        };
+        assert_eq!(
+            staged_on(&cut, &all.only(&[i]), 400, SEED),
+            staged(&cut, 400, SEED)
+        );
+    }
+    assert_ne!(all.only(&[0]), all.only(&[1]));
+    // A plan and its tables name the same strata.
+    assert_eq!(
+        staged_on(&plan, &all.only(&[0]), 400, SEED),
+        Err(Error::Parameter("tables"))
+    );
+}
+
+#[test]
+fn a_table_is_charged_to_every_call_that_reads_it() {
+    // 20 clusters in all, so 100,000,000 replicates draw exactly `WORK`: any search passes it.
+    let plan = design(vec![stratum(10, 10)]);
+    let full = 100_000_000;
+    let past = || Err(Error::Parameter("work"));
+    assert_eq!(staged(&plan, full, SEED), past());
+    assert_eq!(tables(&plan, full, SEED).map(|_| ()), past().map(|_: f64| ()));
+    let small = tables(&plan, 400, SEED).unwrap();
+    assert_eq!(staged_on(&plan, &small, full, SEED), past());
 }

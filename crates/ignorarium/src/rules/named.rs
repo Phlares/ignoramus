@@ -25,7 +25,8 @@ use crate::stream::{self, LogName};
 use evidence::claim::{Bound, Statistic};
 pub use evidence::power::CAP;
 use evidence::power::{
-    Plan, Staged, StagedStratum, Stratum, WORK, clusters_needed, mean_sd, simulate, staged,
+    Plan, Staged, StagedStratum, Stratum, Tables, WORK, clusters_needed, mean_sd, simulate,
+    staged_on, tables,
 };
 use evidence::rng::Rng;
 use evidence::{Error, Tail};
@@ -1247,11 +1248,12 @@ enum Gate {
     Fault(String),
 }
 
-/// The plan the gate simulated, with or without a re-size.
+/// The plan the gate simulated, with or without a re-size; a re-size with its tables, which
+/// serve the plan at every truth.
 #[derive(Clone)]
 enum Model {
     Fixed(Plan),
-    Staged(Staged),
+    Staged(Staged, Tables),
 }
 
 /// What the gate simulated with: the plan, whose level is the stream's x `alpha_share`, the
@@ -1270,7 +1272,7 @@ impl Simulation {
     fn shape(&self) -> (&[Bound], f64) {
         match &self.model {
             Model::Fixed(plan) => (&plan.bounds, plan.level),
-            Model::Staged(plan) => (&plan.bounds, plan.level),
+            Model::Staged(plan, _) => (&plan.bounds, plan.level),
         }
     }
 
@@ -1286,12 +1288,12 @@ impl Simulation {
                 }
                 simulate(&plan, REPS, &mut Rng::from_seed(self.seed))
             }
-            Model::Staged(plan) => {
+            Model::Staged(plan, tables) => {
                 let mut plan = plan.clone();
                 for s in &mut plan.strata {
                     s.unit_mean = unit_mean(plan.stat, mean, s.sd);
                 }
-                staged(&plan, REPS, self.seed)
+                staged_on(&plan, tables, REPS, self.seed)
             }
         }
     }
@@ -1433,7 +1435,7 @@ fn gate(spec: &Value, ctx: &CheckCtx, h: &Value, design: (f64, f64, u64)) -> Opt
             reserve: units_in(&reserve, &g.stratum),
         })
         .collect();
-    let (found, model) = if resized {
+    let found = if resized {
         let strata: Vec<StagedStratum> = (groups.iter())
             .map(|(g, first)| StagedStratum {
                 first: first.clone(),
@@ -1454,8 +1456,10 @@ fn gate(spec: &Value, ctx: &CheckCtx, h: &Value, design: (f64, f64, u64)) -> Opt
             strata,
             level,
         };
-        let found = staged(&plan, REPS, seed).map(|power| (power, None));
-        (found, Model::Staged(plan))
+        tables(&plan, REPS, seed).and_then(|t| {
+            let power = staged_on(&plan, &t, REPS, seed)?;
+            Ok((power, None, Model::Staged(plan, t)))
+        })
     } else {
         let strata = (groups.iter())
             .map(|(g, sizes)| Stratum {
@@ -1471,15 +1475,14 @@ fn gate(spec: &Value, ctx: &CheckCtx, h: &Value, design: (f64, f64, u64)) -> Opt
             strata,
             level,
         };
-        let found = simulate(&plan, REPS, &mut Rng::from_seed(seed)).and_then(|power| {
+        simulate(&plan, REPS, &mut Rng::from_seed(seed)).and_then(|power| {
             let needed = if power < target {
                 clusters_needed(&plan, target, REPS, seed, CAP)?
             } else {
                 None
             };
-            Ok((power, needed))
-        });
-        (found, Model::Fixed(plan))
+            Ok((power, needed, Model::Fixed(plan)))
+        })
     };
     Some(match found {
         Err(Error::Parameter("work")) => Gate::Fault(format!(
@@ -1487,7 +1490,7 @@ fn gate(spec: &Value, ctx: &CheckCtx, h: &Value, design: (f64, f64, u64)) -> Opt
             WORK / 1_000_000
         )),
         Err(e) => Gate::Fault(e.to_string()),
-        Ok((power, needed)) => Gate::Simulated(
+        Ok((power, needed, model)) => Gate::Simulated(
             Power {
                 hypothesis: shown_id(id).to_string(),
                 power,

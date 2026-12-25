@@ -368,7 +368,7 @@ pub struct Shares {
 /// count of the first value at or above it; above the top value it has none. The table's
 /// searches and the replicates run on `seed`, and draw at most [`WORK`] values in all.
 pub fn staged_detail(plan: &Staged, reps: u32, seed: [u8; 32]) -> Result<Shares, Error> {
-    staged_run(plan, reps, seed, &unit_model)
+    staged_run(plan, &tables(plan, reps, seed)?, reps, seed, &unit_model)
 }
 
 /// [`staged_detail`] with each replicate's cluster means drawn by `draw`, one value per
@@ -385,13 +385,74 @@ pub fn staged_detail_by(
     if !matches!(plan.stat, Statistic::Mean { .. }) {
         return Err(Error::Parameter("stat"));
     }
-    staged_run(plan, reps, seed, &|_, _, _, rng, out| {
+    let draw: Draw = &|_, _, _, rng, out| {
         out.clear();
         out.push(draw(rng));
-    })
+    };
+    staged_run(plan, &tables(plan, reps, seed)?, reps, seed, draw)
 }
 
-fn staged_run(plan: &Staged, reps: u32, seed: [u8; 32], draw: Draw) -> Result<Shares, Error> {
+/// The re-size table of each stratum of a [`Staged`] plan, in the plan's order; see
+/// [`staged_detail`]. It reads `size_at`, never `unit_mean`, so it serves the plan at every
+/// truth.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tables(Vec<Table>);
+
+/// One stratum's table: each grid value of `s` with its count, and the values its searches drew.
+#[derive(Debug, Clone, PartialEq)]
+struct Table {
+    rows: Vec<(f64, Option<u32>)>,
+    drew: u64,
+}
+
+impl Tables {
+    /// The tables of the strata at `keep`, in that order.
+    pub fn only(&self, keep: &[usize]) -> Tables {
+        Tables(keep.iter().map(|&i| self.0[i].clone()).collect())
+    }
+}
+
+/// The re-size tables of `plan`, for `reps` replicates on `seed`. `Error::Parameter("work")`
+/// when the replicates of the whole design and the searches would draw more than [`WORK`]
+/// values in all.
+pub fn tables(plan: &Staged, reps: u32, seed: [u8; 32]) -> Result<Tables, Error> {
+    let whole = whole(plan, reps)?;
+    let mut spent = 0;
+    charge(&mut spent, work(&whole, reps))?;
+    let mut table = |st: &StagedStratum, s: &Stratum| {
+        let before = spent;
+        let s0 = mean_sd(st.sd, st.icc, &st.first).hypot(st.size_at);
+        // `WORK` bounds the clusters below 2^31: each draws a value per replicate.
+        let cap = s.sizes.len() as u32;
+        let rows = (0..8)
+            .map(|i| {
+                let at = s0 / 4.0 * 16f64.powf(f64::from(i) / 7.0);
+                let one = one_stratum(&whole, &s.sizes, at, st.size_at);
+                Ok((
+                    at,
+                    needed(&one, plan.target_each, reps, seed, cap, &mut spent)?,
+                ))
+            })
+            .collect::<Result<_, Error>>()?;
+        Ok(Table {
+            rows,
+            drew: spent - before,
+        })
+    };
+    (plan.strata.iter().zip(&whole.strata))
+        .map(|(st, s)| table(st, s))
+        .collect::<Result<_, _>>()
+        .map(Tables)
+}
+
+/// [`staged`] with the tables given: one per stratum of `plan`, in its order, else
+/// `Error::Parameter("tables")`.
+pub fn staged_on(plan: &Staged, tables: &Tables, reps: u32, seed: [u8; 32]) -> Result<f64, Error> {
+    Ok(staged_run(plan, tables, reps, seed, &unit_model)?.pass)
+}
+
+/// `plan` with every reserve cluster run.
+fn whole(plan: &Staged, reps: u32) -> Result<Plan, Error> {
     let whole = Plan {
         stat: plan.stat,
         bounds: plan.bounds.clone(),
@@ -411,34 +472,31 @@ fn staged_run(plan: &Staged, reps: u32, seed: [u8; 32], draw: Draw) -> Result<Sh
         (plan.strata.iter().all(|s| s.size_at.is_finite()), "size_at"),
         ((0.0..=1.0).contains(&plan.target_each), "target_each"),
     ];
-    if let Some(&(_, name)) = checks.iter().find(|(ok, _)| !ok) {
-        return Err(Error::Parameter(name));
+    match checks.iter().find(|(ok, _)| !ok) {
+        Some(&(_, name)) => Err(Error::Parameter(name)),
+        None => Ok(whole),
     }
-    let mut spent = 0;
-    charge(&mut spent, work(&whole, reps))?;
-    // A stratum's re-size table: each grid value of `s` with its count.
-    let mut table = |st: &StagedStratum, s: &Stratum| {
-        let s0 = mean_sd(st.sd, st.icc, &st.first).hypot(st.size_at);
-        // `WORK` bounds the clusters below 2^31: each draws a value per replicate.
-        let cap = s.sizes.len() as u32;
-        (0..8)
-            .map(|i| {
-                let at = s0 / 4.0 * 16f64.powf(f64::from(i) / 7.0);
-                let one = one_stratum(&whole, &s.sizes, at, st.size_at);
-                Ok((
-                    at,
-                    needed(&one, plan.target_each, reps, seed, cap, &mut spent)?,
-                ))
-            })
-            .collect::<Result<Vec<_>, Error>>()
-    };
-    let tables = (plan.strata.iter().zip(&whole.strata))
-        .map(|(st, s)| table(st, s))
-        .collect::<Result<Vec<_>, _>>()?;
+}
+
+/// The replicates of `plan` on `tables`, charged with the values the tables drew.
+fn staged_run(
+    plan: &Staged,
+    tables: &Tables,
+    reps: u32,
+    seed: [u8; 32],
+    draw: Draw,
+) -> Result<Shares, Error> {
+    let whole = whole(plan, reps)?;
+    if tables.0.len() != plan.strata.len() {
+        return Err(Error::Parameter("tables"));
+    }
+    let drew = tables.0.iter().map(|t| t.drew);
+    (std::iter::once(work(&whole, reps)).chain(drew))
+        .try_fold(0, |mut spent, values| charge(&mut spent, values).map(|()| spent))?;
     let mut rng = Rng::from_seed(seed);
     let (mut passed, mut stopped, mut crossed) = (0, 0, 0);
     for _ in 0..reps {
-        match staged_replicate(&whole, plan, &tables, &mut rng, draw)? {
+        match staged_replicate(&whole, plan, tables, &mut rng, draw)? {
             Some(r) => {
                 passed += u32::from(r.last);
                 crossed += u32::from(r.ever);
@@ -457,17 +515,17 @@ fn staged_run(plan: &Staged, reps: u32, seed: [u8; 32], draw: Draw) -> Result<Sh
 fn staged_replicate(
     whole: &Plan,
     plan: &Staged,
-    tables: &[Vec<(f64, Option<u32>)>],
+    tables: &Tables,
     rng: &mut Rng,
     draw: Draw,
 ) -> Result<Option<Reached>, Error> {
-    let mut sized = Vec::with_capacity(tables.len());
-    for ((st, s), table) in plan.strata.iter().zip(&whole.strata).zip(tables) {
+    let mut sized = Vec::with_capacity(tables.0.len());
+    for ((st, s), table) in plan.strata.iter().zip(&whole.strata).zip(&tables.0) {
         let mut obs = vec![Vec::with_capacity(s.sizes.len()); plan.bounds.len()];
         let seeded = order(st.first.len(), rng);
         observe(whole, s, seeded, rng, &mut obs, draw)?;
         let count = blinded_sd(&obs[0])
-            .and_then(|sd| table.iter().find(|&&(at, _)| at >= sd))
+            .and_then(|sd| table.rows.iter().find(|&&(at, _)| at >= sd))
             .and_then(|&(_, n)| n);
         let Some(n) = count else {
             return Ok(None);
