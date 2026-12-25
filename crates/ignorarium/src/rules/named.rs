@@ -17,7 +17,7 @@ use crate::inputs::{self, Found, input_path};
 use crate::payload::{self, PayloadError};
 use crate::power::{required_clusters, z};
 use crate::prior::{PriorUse, Seen, same_data};
-use crate::records;
+use crate::records::{self, Record};
 use crate::schedule::{self, ROW_CAP};
 use crate::seed::seed;
 use crate::spec::model::{Claim, Outcome, Replicates, SELECTED, Scalar, Spec, StatisticSpec};
@@ -1112,7 +1112,7 @@ pub fn power(spec: &Value, ctx: &CheckCtx) -> Vec<Power> {
 /// some point is left out.
 pub fn powers(spec: &Value, ctx: &CheckCtx) -> Vec<(Power, Vec<Curve>, Consequence)> {
     (simulated(spec, ctx).into_iter())
-        .map(|(h, p, s)| (p, s.curves(), consequence::of(ctx, h.1, &s)))
+        .map(|(h, p, s)| (p, s.curves(), consequence::of(spec, h.1, ctx, &s)))
         .collect()
 }
 
@@ -1793,38 +1793,46 @@ pub struct Picked {
     pub record: String,
 }
 
-/// The condition that study `from` selected, from its `selection` record. The study must have
-/// finished.
-pub fn selected_by(ctx: &CheckCtx, from: &str) -> Taken<Picked> {
+/// The records of a finished study: all of them, and its results, which follow its analysis
+/// record.
+pub(super) struct Finished {
+    all: Vec<Record>,
+    pub(super) results: Vec<Record>,
+}
+
+/// The records of study `from` once it has finished.
+pub(super) fn finished(ctx: &CheckCtx, from: &str) -> Taken<Finished> {
     let read = ctx.records.study(from).and_then(|all| {
         let state = StudyState::of(all.clone(), |log, slot| {
             ctx.records.stream_closed(log, from, slot)
         })?;
-        Ok((all, state))
+        Ok((all.unwrap_or_default(), state))
     });
-    let (all, state) = match read {
-        Err(e) => {
-            return Taken::Refused(format!(
-                "The box cannot read the records of study {from}: {e}."
-            ));
-        }
-        Ok(read) => read,
+    match read {
+        Err(e) => Taken::Refused(format!(
+            "The box cannot read the records of study {from}: {e}."
+        )),
+        Ok((_, StudyState::NotRegistered)) => Taken::Pending(waits(from, "not registered")),
+        Ok((_, StudyState::NotFinished)) => Taken::Pending(waits(from, "not finished")),
+        Ok((all, StudyState::Finished(results))) => Taken::Found(Finished { all, results }),
+    }
+}
+
+/// The condition that study `from` selected, from its `selection` record. The study must have
+/// finished.
+pub fn selected_by(ctx: &CheckCtx, from: &str) -> Taken<Picked> {
+    let study = match finished(ctx, from) {
+        Taken::Found(study) => study,
+        Taken::Pending(why) => return Taken::Pending(why),
+        Taken::Refused(why) => return Taken::Refused(why),
     };
-    match state {
-        StudyState::NotRegistered => Taken::Pending(waits(from, "not registered")),
-        StudyState::NotFinished => Taken::Pending(waits(from, "not finished")),
-        StudyState::Finished(_) => {
-            // The selection record precedes the analysis record, so it is not among the
-            // records `Finished` holds.
-            let found = all.into_iter().flatten().find_map(|r| {
-                let s = Selection::of(&r)?;
-                Some((s.selected, records::hash(&r)))
-            });
-            match found {
-                Some((selected, record)) => Taken::Found(Picked { selected, record }),
-                None => Taken::Refused(format!("Study {from} recorded no selection.")),
-            }
-        }
+    let found = study.all.iter().find_map(|r| {
+        let s = Selection::of(r)?;
+        Some((s.selected, records::hash(r)))
+    });
+    match found {
+        Some((selected, record)) => Taken::Found(Picked { selected, record }),
+        None => Taken::Refused(format!("Study {from} recorded no selection.")),
     }
 }
 
@@ -2034,28 +2042,10 @@ fn loan(spec: &Value, hyp: &Value, ctx: &CheckCtx) -> Option<Result<Loan, Lookup
     };
     let from = study_ref(spec, reference)?;
     let statistic = hyp.get("statistic").and_then(mean_range);
-    let log = ctx.records.study(from);
-    // Only a mean claim reads the records again (`Source`).
-    let kept = match (&statistic, &log) {
-        (Some(Ok(Some(_))), Ok(Some(all))) => all.clone(),
-        _ => vec![],
-    };
-    let state = log.and_then(|all| {
-        StudyState::of(all, |log, slot| ctx.records.stream_closed(log, from, slot))
-    });
-    let records = match state {
-        Err(e) => {
-            return missing(format!(
-                "The box cannot read the records of study {from}: {e}."
-            ));
-        }
-        Ok(StudyState::NotRegistered) => {
-            return Some(Err(Lookup::Pending(waits(from, "not registered"))));
-        }
-        Ok(StudyState::NotFinished) => {
-            return Some(Err(Lookup::Pending(waits(from, "not finished"))));
-        }
-        Ok(StudyState::Finished(records)) => records,
+    let study = match finished(ctx, from) {
+        Taken::Refused(why) => return missing(why),
+        Taken::Pending(why) => return Some(Err(Lookup::Pending(why))),
+        Taken::Found(study) => study,
     };
     let contrasts = contrasts(spec, hyp, ctx)?;
     let groups = groups_of(hyp)?;
@@ -2070,15 +2060,14 @@ fn loan(spec: &Value, hyp: &Value, ctx: &CheckCtx) -> Option<Result<Loan, Lookup
         Some(Ok(Some(clip))) => {
             let read = (ctx.records.spec(from))
                 .and_then(|text| text.ok_or_else(|| "it holds no plan of the study".into()))
-                .and_then(|text| Source::read(&text, &kept, None));
+                .and_then(|text| Source::read(&text, &study.all, None));
             match read {
                 Ok(source) => Some((source, clip)),
                 Err(why) => return unreadable(why),
             }
         }
     };
-    let estimates: Vec<(String, Estimate)> = records
-        .iter()
+    let estimates: Vec<(String, Estimate)> = (study.results.iter())
         .filter_map(|r| Some((records::hash(r), Estimate::of(r)?)))
         .collect();
     let per = (val(spec, "design.units_per_cluster").and_then(Value::as_u64))
@@ -2125,13 +2114,9 @@ fn loan(spec: &Value, hyp: &Value, ctx: &CheckCtx) -> Option<Result<Loan, Lookup
                         group_name(group)
                     ));
                 }
-                let wanted = if stratum.is_empty() {
-                    group_name("")
-                } else {
-                    format!("{} or the pooled group", group_name(stratum))
-                };
                 return missing(format!(
-                    "Study {from} has no estimate of this contrast{pick} in {wanted}."
+                    "Study {from} has no estimate of this contrast{pick} in {}.",
+                    groups_read(stratum)
                 ));
             };
             let pooled = group != stratum;
@@ -2231,11 +2216,19 @@ fn waits(study: &str, state: &str) -> String {
 }
 
 /// A group as a diagnostic names it: `stratum <name>`, or `the pooled group`.
-fn group_name(stratum: &str) -> String {
+pub(super) fn group_name(stratum: &str) -> String {
     if stratum.is_empty() {
         "the pooled group".into()
     } else {
         format!("stratum {}", shown(stratum))
+    }
+}
+
+/// The groups an estimate for `stratum` may come from, as a diagnostic names them.
+pub(super) fn groups_read(stratum: &str) -> String {
+    match stratum {
+        "" => group_name(""),
+        s => format!("{} or the pooled group", group_name(s)),
     }
 }
 
@@ -2270,7 +2263,7 @@ pub fn waited_on<'a>(spec: &'a Value, path: &str) -> Option<&'a str> {
 
 /// The study an `estimates` table names. `None` when it is not a table, its `from` is not a
 /// study id, or it names this study: the generic rules and E-REF-002 report those.
-fn study_ref<'a>(spec: &Value, reference: &'a Value) -> Option<&'a str> {
+pub(super) fn study_ref<'a>(spec: &Value, reference: &'a Value) -> Option<&'a str> {
     let from = reference.get("from")?.as_str()?;
     (is_study_id(from) && Some(from) != text(spec, "study.id")).then_some(from)
 }
@@ -2288,16 +2281,20 @@ fn groups_of(hyp: &Value) -> Option<Vec<&str>> {
     Some(if names.is_empty() { vec![""] } else { names })
 }
 
+/// The outcome the hypothesis names.
+pub(super) fn outcome_of(spec: &Value, hyp: &Value) -> Option<Outcome> {
+    let id = hyp.get("outcome")?.as_str()?;
+    (nodes(spec, "outcomes[*]").into_iter())
+        .find(|(_, o)| o.get("id").and_then(Value::as_str) == Some(id))
+        .and_then(|(_, o)| serde_json::from_value(o.clone()).ok())
+}
+
 /// The contrasts a hypothesis stands for, each with its key, against the plan's reference
 /// with its params: one, or with `selected` one per candidate of the selection stage. `None`
 /// when the reference, its outcome, a weight, a term or a candidate is one that E-REF-001,
 /// `hypothesis-shape`, `condition-declared` or `param-shape` refuses.
 fn contrasts<'a>(spec: &'a Value, hyp: &'a Value, ctx: &CheckCtx) -> Option<Vec<Concrete<'a>>> {
-    let id = hyp.get("outcome")?.as_str()?;
-    let outcome = nodes(spec, "outcomes[*]")
-        .into_iter()
-        .find(|(_, o)| o.get("id").and_then(Value::as_str) == Some(id))
-        .and_then(|(_, o)| serde_json::from_value::<Outcome>(o.clone()).ok())?;
+    let outcome = outcome_of(spec, hyp)?;
     let reference = text(spec, "design.reference")?;
     let reference = (reference.to_string(), params_of(spec, ctx, reference)?);
     let repeats = match val(spec, "design.repeats") {
@@ -3246,13 +3243,18 @@ pub struct BasisValue {
     pub entry: Option<BasisEntry>,
 }
 
-/// The kind, source and date of an entry, as written. A key that is absent or no string reads
-/// as "". `from` and `hypothesis` are left out.
+/// The keys of an entry, as written, without `of`. A kind, source or date that is absent or no
+/// string reads as "".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BasisEntry {
     pub kind: String,
     pub source: String,
     pub date: String,
+    /// The study a `data` entry names, and its hypothesis.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hypothesis: Option<String>,
 }
 
 /// The rule check whose targets are the paths that take a basis.
@@ -3279,11 +3281,13 @@ fn basis_at(spec: &Value, pat: &str) -> Vec<BasisValue> {
         let entry = (list(spec, "basis").into_iter().flatten())
             .find(|e| e.get("of").and_then(Value::as_str) == Some(&of))
             .map(|e| {
-                let text = |key| e.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+                let text = |key| Some(e.get(key)?.as_str()?.to_string());
                 BasisEntry {
-                    kind: text("kind"),
-                    source: text("source"),
-                    date: text("date"),
+                    kind: text("kind").unwrap_or_default(),
+                    source: text("source").unwrap_or_default(),
+                    date: text("date").unwrap_or_default(),
+                    from: text("from"),
+                    hypothesis: text("hypothesis"),
                 }
             });
         out.push(BasisValue {

@@ -1,13 +1,17 @@
 //! What the values a plan declares lead to, for one hypothesis the power gate simulates.
 //! `check --json` and `review` print it. It sizes nothing, and no rule reads it.
-use super::named::{Lent, LentGroup, Simulation, cut, decimals, fault, in_group, shown};
-use super::{CAP, CheckCtx};
+use super::named::{
+    Lent, LentGroup, Simulation, cut, decimals, fault, finished, group_name, groups_read, in_group,
+    outcome_of, shown, study_ref,
+};
+use super::{BasisEntry, CAP, CheckCtx, Taken, basis_values};
+use crate::derived::Estimate;
 use crate::seed::seed;
 use evidence::claim::{Statistic, clipped};
 use evidence::power::mean_sd;
 use evidence::{Error, quantile};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// The level of every interval, two-sided.
 pub const INTERVAL: f64 = 0.95;
@@ -24,6 +28,8 @@ pub struct Consequence {
     /// `None` for a quantile claim, which has no range.
     pub range: Option<Ranges>,
     pub spread: Vec<Spread>,
+    /// `None` when the claim's basis names no study and hypothesis that measured a control.
+    pub margin: Option<Shown<Vec<MarginShare>>>,
 }
 
 /// A number, or why it is left out.
@@ -48,9 +54,14 @@ impl<T> Shown<T> {
     fn text(&self, print: impl Fn(&T) -> String) -> String {
         match self {
             Shown::Is(x) => print(x),
-            Shown::LeftOut { left_out } => format!("not shown ({left_out})"),
+            Shown::LeftOut { left_out } => not_shown("", left_out),
         }
     }
+}
+
+/// `not shown<at> (<why>)`. A reason that is a sentence loses its full stop.
+fn not_shown(at: &str, why: &str) -> String {
+    format!("not shown{at} ({})", why.trim_end_matches('.'))
 }
 
 /// A value at the low end of an interval, at the estimate and at the high end.
@@ -187,8 +198,31 @@ pub struct SpreadSizes {
     pub clusters: Ends<Shown<Size>>,
 }
 
-/// The consequence of what the gate simulated for hypothesis `h` in `s`.
-pub(super) fn of(ctx: &CheckCtx, h: &Value, s: &Simulation) -> Consequence {
+/// One margin of the claim against what a control costs.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MarginShare {
+    pub margin: f64,
+    pub groups: Vec<GroupShare>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GroupShare {
+    pub stratum: String,
+    pub cost: Shown<Cost>,
+}
+
+/// A control's cost: the mean of its estimate in the group. `share` is the margin over it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Cost {
+    pub cost: f64,
+    pub clusters: u64,
+    /// The cost is the pooled estimate's, for a group that is a stratum.
+    pub pooled: bool,
+    pub share: f64,
+}
+
+/// The consequence of what the gate simulated for hypothesis `h` of `spec` in `s`.
+pub(super) fn of(spec: &Value, h: &Value, ctx: &CheckCtx, s: &Simulation) -> Consequence {
     let contrasts = s.loan.groups.first().map_or(0, |g| g.lent.len());
     let id = h.get("id").and_then(Value::as_str).unwrap_or_default();
     let size = |i: usize, sd: f64, stat: Statistic, label: String| -> Shown<Size> {
@@ -202,7 +236,93 @@ pub(super) fn of(ctx: &CheckCtx, h: &Value, s: &Simulation) -> Consequence {
         spread: (s.loan.groups.iter().enumerate())
             .map(|(i, g)| spread(s, i, g, &size))
             .collect(),
+        margin: margin(spec, h, ctx, s),
     }
+}
+
+/// The margins as shares of the cost the claim's basis names, when it is `data` with a study and
+/// a hypothesis.
+fn margin(
+    spec: &Value,
+    h: &Value,
+    ctx: &CheckCtx,
+    s: &Simulation,
+) -> Option<Shown<Vec<MarginShare>>> {
+    let of = format!("question.hypotheses.{}.claim", h.get("id")?.as_str()?);
+    let BasisEntry {
+        kind,
+        from: Some(from),
+        hypothesis: Some(hypothesis),
+        ..
+    } = (basis_values(spec).into_iter().find(|b| b.of == of)?).entry?
+    else {
+        return None;
+    };
+    if kind != "data" {
+        return None;
+    }
+    let left_out = |left_out: String| Some(Shown::LeftOut { left_out });
+    let reference = json!({ "from": from });
+    let Some(from) = study_ref(spec, &reference) else {
+        return left_out("The entry's from names no other study.".into());
+    };
+    let study = match finished(ctx, from) {
+        Taken::Found(study) => study,
+        Taken::Pending(why) | Taken::Refused(why) => return left_out(why),
+    };
+    let outcome = outcome_of(spec, h)?;
+    let measured: Vec<Estimate> = (study.results.iter().filter_map(Estimate::of))
+        .filter(|e| e.hypothesis == hypothesis)
+        .collect();
+    let cost = |stratum: &str| -> Result<(bool, &Estimate), String> {
+        let found = [stratum, ""].into_iter().find_map(|group| {
+            let all: Vec<_> = measured.iter().filter(|e| e.stratum == group).collect();
+            (!all.is_empty()).then_some((group, all))
+        });
+        let Some((group, all)) = found else {
+            return Err(format!(
+                "Study {from} has no estimate of the hypothesis the entry names in {}.",
+                groups_read(stratum)
+            ));
+        };
+        let [e] = all[..] else {
+            return Err(format!(
+                "Study {from} has {} estimates of the hypothesis the entry names in {}.",
+                all.len(),
+                group_name(group)
+            ));
+        };
+        if e.key["measure"] != json!(outcome.measure) || e.key["paired"] != json!(outcome.paired) {
+            return Err(format!(
+                "Study {from} measured that hypothesis on another measure or pairing."
+            ));
+        }
+        if e.mean == 0.0 {
+            return Err("The control's cost is 0.".into());
+        }
+        Ok((group != stratum, e))
+    };
+    let share = |margin: f64| {
+        let groups = s.loan.groups.iter().map(|g| GroupShare {
+            stratum: name(&g.input.stratum),
+            cost: match cost(&g.input.stratum) {
+                Err(left_out) => Shown::LeftOut { left_out },
+                Ok((pooled, e)) => Shown::Is(Cost {
+                    cost: e.mean,
+                    clusters: e.clusters,
+                    pooled,
+                    share: margin / e.mean,
+                }),
+            },
+        });
+        MarginShare {
+            margin,
+            groups: groups.collect(),
+        }
+    };
+    Some(Shown::Is(
+        s.shape().0.iter().map(|b| share(b.margin)).collect(),
+    ))
 }
 
 /// The size of group `i` for cluster means of an sd read by a statistic, on the seed of a
@@ -421,6 +541,7 @@ impl Consequence {
             .chain(self.at_lender.iter().map(|a| a.line(target)))
             .chain(self.range.iter().flat_map(Ranges::lines))
             .chain(self.spread.iter().map(Spread::line))
+            .chain(self.margin.iter().flat_map(margin_lines))
             .collect()
     }
 }
@@ -509,6 +630,39 @@ impl Ranges {
     }
 }
 
+fn margin_lines(margins: &Shown<Vec<MarginShare>>) -> Vec<String> {
+    match margins {
+        Shown::Is(all) => all.iter().map(MarginShare::line).collect(),
+        Shown::LeftOut { left_out } => vec![format!(
+            "The margin as a share of the control's cost: {}.",
+            not_shown("", left_out)
+        )],
+    }
+}
+
+impl MarginShare {
+    fn line(&self) -> String {
+        // The first share names what it is a share of.
+        let mut of = " of the control's cost";
+        let each: Vec<String> = (self.groups.iter())
+            .map(|g| {
+                let group = in_group(&g.stratum);
+                match &g.cost {
+                    Shown::Is(c) => format!(
+                        "{}{} in {group} (cost {}, {})",
+                        digits(c.share),
+                        std::mem::take(&mut of),
+                        digits(c.cost),
+                        lenders(c.clusters, c.pooled)
+                    ),
+                    Shown::LeftOut { left_out } => not_shown(&format!(" in {group}"), left_out),
+                }
+            })
+            .collect();
+        format!("Margin {}: {}.", digits(self.margin), each.join(", "))
+    }
+}
+
 impl LentBy {
     /// `arm-a (4 clusters)`, or `4 clusters` for a contrast that names no pick.
     fn text(&self) -> String {
@@ -569,6 +723,32 @@ mod tests {
         assert_eq!(
             printed,
             ["-4.591", "1", "0", "0.5912", "12350", "0.0001235"]
+        );
+    }
+
+    #[test]
+    fn a_share_left_out_names_its_group() {
+        let group = |stratum: &str, cost: Shown<Cost>| GroupShare {
+            stratum: stratum.into(),
+            cost,
+        };
+        let left_out = "The control's cost is 0.".into();
+        let cost = Cost {
+            cost: 2.0,
+            clusters: 4,
+            pooled: false,
+            share: 0.25,
+        };
+        let m = MarginShare {
+            margin: 0.5,
+            groups: vec![
+                group("code", Shown::LeftOut { left_out }),
+                group("", Shown::Is(cost)),
+            ],
+        };
+        assert_eq!(
+            m.line(),
+            "Margin 0.5: not shown in code (The control's cost is 0), 0.25 of the control's cost in the pooled group (cost 2, 4 clusters)."
         );
     }
 }

@@ -8,7 +8,10 @@ use evidence::power::{
     CAP, Plan, Staged, StagedStratum, Stratum, clusters_needed, simulate, staged,
 };
 use evidence::rng::Rng;
-use ignorarium::rules::{self, CheckCtx, Consequence, Power, Ranges, Shown, Size, SpreadSizes};
+use ignorarium::rules::{
+    self, CheckCtx, Consequence, Cost, GroupShare, MarginShare, Power, Ranges, Shown, Size,
+    SpreadSizes,
+};
 use ignorarium::seed::seed;
 use serde_json::{Value, json};
 use std::sync::OnceLock;
@@ -484,4 +487,177 @@ fn a_quantile_claim_names_lenders_and_no_size() {
     assert_eq!(code.sizes, None);
     assert_eq!(code.sd.pick.as_deref(), Some("arm-a"));
     assert_eq!(code.icc.pick.as_deref(), Some("arm-b"));
+}
+
+/// A data entry for H1's claim that names hypothesis H1 of study `control`.
+fn control_entry() -> Value {
+    json!({
+        "of": "question.hypotheses.H1.claim", "kind": "data", "source": "A measured cost.",
+        "date": "2026-10-29", "from": "control", "hypothesis": "H1",
+    })
+}
+
+/// The control's estimate of arm-a in `stratum`, paired as `base` pairs: mean 1.
+fn cost(stratum: &str) -> Value {
+    let mut e = common::estimate(&[("arm-a", 1.0, json!({}))], stratum, 4.0, Some(0.1));
+    e["key"]["paired"] = json!("difference");
+    e
+}
+
+type Log = Result<Vec<ignorarium::records::Record>, String>;
+
+fn costs(estimates: Vec<Value>) -> Log {
+    Ok(common::records_for("control", &common::finished(estimates)))
+}
+
+/// The margin print of `base` with `claim` and `entry`, beside the records of `control`.
+fn margin(claim: Value, entry: Value, control: Option<Log>) -> Option<Shown<Vec<MarginShare>>> {
+    let mut plan = hyp(base(), "claim", claim);
+    plan["basis"] = json!([entry]);
+    let mut b = Lender::of(EVEN).in_memory();
+    b.studies.0.extend(control.map(|log| ("control", log)));
+    in_box(&plan, b).1.margin
+}
+
+fn shares(m: Option<Shown<Vec<MarginShare>>>) -> Vec<MarginShare> {
+    match m {
+        Some(Shown::Is(all)) => all,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_margin_prints_as_a_share_of_the_named_controls_cost() {
+    let log = costs(vec![cost("code"), cost("article")]);
+    let all = shares(margin(json!({ "below": 0.5 }), control_entry(), Some(log)));
+    let [m] = &all[..] else { panic!("{all:?}") };
+    assert_eq!(m.margin, 0.5);
+    let names: Vec<&str> = m.groups.iter().map(|g| &*g.stratum).collect();
+    assert_eq!(names, ["code", "article"]);
+    for g in &m.groups {
+        let want = Cost {
+            cost: 1.0,
+            clusters: 4,
+            pooled: false,
+            share: 0.5,
+        };
+        assert_eq!(g.cost, Shown::Is(want));
+    }
+}
+
+#[test]
+fn a_within_claim_has_a_share_per_margin() {
+    let mut half = cost("code");
+    half["mean"] = json!(0.5);
+    let log = costs(vec![half, cost("article")]);
+    let mut plan = hyp(base(), "claim", json!({ "within": [-1.0, 1.5] }));
+    plan["basis"] = json!([control_entry()]);
+    let mut b = Lender::of(EVEN).in_memory();
+    b.studies.0.push(("control", log));
+    let all = shares(in_box(&hyp(plan, "power_at", json!(0.0)), b).1.margin);
+    let of = |m: &MarginShare| -> Vec<f64> {
+        let share = |g: &GroupShare| match &g.cost {
+            Shown::Is(c) => c.share,
+            other => panic!("{other:?}"),
+        };
+        m.groups.iter().map(share).collect()
+    };
+    assert_eq!(
+        all.iter().map(|m| m.margin).collect::<Vec<_>>(),
+        [-1.0, 1.5]
+    );
+    assert_eq!(of(&all[0]), [-2.0, -1.0]);
+    assert_eq!(of(&all[1]), [3.0, 1.5]);
+}
+
+#[test]
+fn a_stratum_without_its_own_cost_takes_the_pooled_one() {
+    let mut pooled = cost("");
+    pooled["mean"] = json!(2.0);
+    let log = costs(vec![cost("code"), pooled]);
+    let all = shares(margin(json!({ "below": 0.5 }), control_entry(), Some(log)));
+    let [code, article] = &all[0].groups[..] else {
+        panic!("{all:?}")
+    };
+    let own = Cost {
+        cost: 1.0,
+        clusters: 4,
+        pooled: false,
+        share: 0.5,
+    };
+    assert_eq!(code.cost, Shown::Is(own));
+    let lent = Cost {
+        cost: 2.0,
+        clusters: 4,
+        pooled: true,
+        share: 0.25,
+    };
+    assert_eq!(article.cost, Shown::Is(lent));
+}
+
+fn left_out<T>(why: &str) -> Shown<T> {
+    Shown::LeftOut {
+        left_out: why.into(),
+    }
+}
+
+#[test]
+fn an_unfinished_or_absent_control_prints_the_reason_and_no_number() {
+    let below = || json!({ "below": 0.5 });
+    let open = common::records_for("control", &common::finished(vec![cost("code")])[..1]);
+    let why = "Waits on study control, which is not finished.";
+    assert_eq!(
+        margin(below(), control_entry(), Some(Ok(open))),
+        Some(left_out(why))
+    );
+    let why = "Waits on study control, which is not registered.";
+    assert_eq!(margin(below(), control_entry(), None), Some(left_out(why)));
+}
+
+#[test]
+fn a_control_that_cannot_be_read_as_a_cost_says_why() {
+    let below = || json!({ "below": 0.5 });
+    let whole = |entry: Value, log: Log| margin(below(), entry, Some(log));
+    let why = "The box cannot read the records of study control: broken line 2.";
+    let log = Err("broken line 2".into());
+    assert_eq!(whole(control_entry(), log), Some(left_out(why)));
+    let mut own = control_entry();
+    own["from"] = json!("my-study");
+    let why = "The entry's from names no other study.";
+    assert_eq!(whole(own, costs(vec![cost("code")])), Some(left_out(why)));
+
+    let groups = |entry: Value, estimates: Vec<Value>| -> Vec<Shown<Cost>> {
+        let all = shares(whole(entry, costs(estimates)));
+        all[0].groups.iter().map(|g| g.cost.clone()).collect()
+    };
+    let mut percent = cost("article");
+    percent["key"]["paired"] = json!("percent");
+    let other = "Study control measured that hypothesis on another measure or pairing.";
+    let two = "Study control has 2 estimates of the hypothesis the entry names in stratum code.";
+    let mut again = cost("code");
+    again["key_hash"] = json!("ab".repeat(32));
+    assert_eq!(
+        groups(control_entry(), vec![cost("code"), again, percent]),
+        [left_out(two), left_out(other)]
+    );
+    let mut free = cost("code");
+    free["mean"] = json!(0.0);
+    let none = "Study control has no estimate of the hypothesis the entry names in stratum article or the pooled group.";
+    assert_eq!(
+        groups(control_entry(), vec![free]),
+        [left_out("The control's cost is 0."), left_out(none)]
+    );
+}
+
+#[test]
+fn an_entry_of_another_kind_or_without_from_prints_no_share() {
+    assert_eq!(even().1.margin, None);
+    let mut argued = control_entry();
+    argued["kind"] = json!("argument");
+    let mut bare = control_entry();
+    bare.as_object_mut().unwrap().remove("from");
+    for entry in [argued, bare] {
+        let log = costs(vec![cost("code"), cost("article")]);
+        assert_eq!(margin(json!({ "below": 0.5 }), entry, Some(log)), None);
+    }
 }

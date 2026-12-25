@@ -126,7 +126,9 @@
                         "properties": {
                           "kind": { "type": "string" },
                           "source": { "type": "string" },
-                          "date": { "type": "string" }
+                          "date": { "type": "string" },
+                          "from": { "type": "string" },
+                          "hypothesis": { "type": "string" }
                         }
                       }
                     ]
@@ -266,7 +268,7 @@
     },
     "consequence": {
       "type": "object",
-      "required": ["per_group", "at_lender", "range", "spread"],
+      "required": ["per_group", "at_lender", "range", "spread", "margin"],
       "properties": {
         "per_group": {
           "type": "object",
@@ -317,6 +319,47 @@
               }
             }
           }
+        },
+        "margin": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/leftOut" },
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["margin", "groups"],
+                "properties": {
+                  "margin": { "type": "number" },
+                  "groups": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": ["stratum", "cost"],
+                      "properties": {
+                        "stratum": { "type": "string" },
+                        "cost": {
+                          "oneOf": [
+                            { "$ref": "#/$defs/leftOut" },
+                            {
+                              "type": "object",
+                              "required": ["cost", "clusters", "pooled", "share"],
+                              "properties": {
+                                "cost": { "type": "number" },
+                                "clusters": { "$ref": "#/$defs/count" },
+                                "pooled": { "type": "boolean" },
+                                "share": { "type": "number" }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
         },
         "range": {
           "oneOf": [

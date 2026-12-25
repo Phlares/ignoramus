@@ -4,7 +4,7 @@ use super::check::{self, Assessed, withheld};
 use super::{Ctx, Done, Run, out};
 use crate::diag::{Diagnostic, Severity, printable};
 use crate::family::MemberSpec;
-use crate::rules::{self, BasisValue, Curve};
+use crate::rules::{self, BasisEntry, BasisValue, Curve};
 use serde_json::Value;
 use std::path::Path;
 
@@ -53,14 +53,23 @@ fn hypothesis_line(h: &Value) -> String {
     parts.join("; ")
 }
 
-/// `<path> = <value>: <kind>, <date>. <source>`; `no basis` for a value with no entry.
+/// `<path> = <value>: <kind>, <date>. <source>`, then the study and hypothesis a `data` entry
+/// names; `no basis` for a value with no entry.
 fn basis_bullet(b: &BasisValue) -> String {
     let basis = match &b.entry {
         None => "no basis".into(),
         Some(e) if e.source.is_empty() => format!("{}, {}", e.kind, e.date),
         Some(e) => format!("{}, {}. {}", e.kind, e.date, e.source),
     };
-    printable(&format!("{} = {}: {basis}", b.of, plain(&b.value)))
+    let data = match &b.entry {
+        Some(BasisEntry {
+            from: Some(from),
+            hypothesis: Some(h),
+            ..
+        }) => format!(" Data: study {from}, hypothesis {h}."),
+        _ => String::new(),
+    };
+    printable(&format!("{} = {}: {basis}{data}", b.of, plain(&b.value)))
 }
 
 fn items<'a>(v: &'a Value, pointer: &str) -> &'a [Value] {

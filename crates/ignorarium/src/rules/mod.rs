@@ -10,8 +10,8 @@ mod consequence;
 mod generic;
 mod named;
 pub use consequence::{
-    AtLender, Consequence, Ends, GroupPower, INTERVAL, LenderMean, LentBy, PerGroup, RANGES,
-    RangeGroup, RangeRow, Ranges, Shown, Size, Spread, SpreadSizes,
+    AtLender, Consequence, Cost, Ends, GroupPower, GroupShare, INTERVAL, LenderMean, LentBy,
+    MarginShare, PerGroup, RANGES, RangeGroup, RangeRow, Ranges, Shown, Size, Spread, SpreadSizes,
 };
 pub use generic::{check_generic, safe_key};
 pub use named::{

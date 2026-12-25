@@ -3241,6 +3241,7 @@ fn check_json_holds_a_consequence_per_power_and_the_schema_names_it() {
         ("/power/0/consequence", "at_lender"),
         ("/power/0/consequence", "range"),
         ("/power/0/consequence", "spread"),
+        ("/power/0/consequence", "margin"),
         ("/power/0/consequence/at_lender/0/power", "low"),
     ] {
         let mut cut = v.clone();
@@ -3418,4 +3419,70 @@ fn review_prints_the_range_rows_and_the_spread() {
     let want = "  - Spread in the pooled group: sd from arm-a (8 clusters), icc from arm-b (8 clusters).\n";
     assert!(page.contains(want), "{page}");
     assert!(!page.contains("Range"), "{page}");
+}
+
+/// `even` with a claim of 0.5 whose data entry names `hypothesis` of study `control`.
+fn against_control(dir: &Path, hypothesis: &str) -> Value {
+    let mut plan = even(dir);
+    plan["question"]["hypotheses"][0]["claim"] = json!({ "below": 0.5 });
+    plan["basis"] = json!([{
+        "of": "question.hypotheses.H1.claim", "kind": "data", "source": "A measured cost.",
+        "date": "2026-10-29", "from": "control", "hypothesis": hypothesis,
+    }]);
+    plan
+}
+
+#[test]
+fn both_prints_show_the_margin_as_a_share_and_a_reason_changes_no_exit_code() {
+    let (_d, home, spec) = borrowing(common::EVEN, |dir| against_control(dir, "H1"));
+    let why = "Waits on study control, which is not registered";
+    let before = check_json(&home, &spec, 0);
+    let margin = |v: &Value| v["power"][0]["consequence"]["margin"].clone();
+    assert_eq!(margin(&before), json!({ "left_out": format!("{why}.") }));
+    let line = format!("  - The margin as a share of the control's cost: not shown ({why}).\n");
+    let page = section(&home, &spec, "Consequences");
+    assert!(page.contains(&line), "{page}");
+
+    let cost = |stratum: &str| {
+        let mut e = common::estimate(&[("arm-a", 1.0, json!({}))], stratum, 4.0, Some(0.1));
+        e["key"]["paired"] = json!("difference");
+        e
+    };
+    let bodies = common::finished(vec![cost("code"), cost("")]);
+    common::plant(&Home::open_at(&home).unwrap(), "control", &bodies);
+    // `check_json` asserts the same exit code.
+    let after = check_json(&home, &spec, 0);
+    assert_eq!(after["diagnostics"], before["diagnostics"]);
+    assert_eq!(margin(&after)[0]["groups"][1]["cost"]["share"], json!(0.5));
+    let page = section(&home, &spec, "Consequences");
+    let line = "  - Margin 0.5: 0.5 of the control's cost in code (cost 1, 4 clusters), 0.5 in article (cost 1, 4 clusters, from the pooled estimate).\n";
+    assert!(page.contains(line), "{page}");
+}
+
+#[test]
+fn both_prints_show_the_study_a_data_entry_names() {
+    let data = |hypothesis: &str| {
+        let keys =
+            format!("date = 2026-10-29\nfrom = \"control\"\nhypothesis = \"{hypothesis}\"\n");
+        basis_toml("data", "A cost.").replace("date = 2026-10-29\n", &keys)
+    };
+    let (_, _, v, page) = basis_views(&data("H1"));
+    let entry = &v["basis"]["values"][0]["entry"];
+    assert_eq!(
+        (&entry["from"], &entry["hypothesis"]),
+        (&json!("control"), &json!("H1"))
+    );
+    let line = ": data, 2026-10-29. A cost. Data: study control, hypothesis H1.\n";
+    assert!(page.contains(line), "{page}");
+    // An entry without the keys has none in the JSON.
+    let (_, _, v, _) = basis_views(&basis_toml("argument", "A reason."));
+    let entry = v["basis"]["values"][0]["entry"].as_object().unwrap();
+    assert_eq!(entry.len(), 3, "{entry:?}");
+
+    let t = token();
+    let (_, text, v, page) = basis_views(&data(&t));
+    for out in [text, v.to_string(), page.clone()] {
+        assert!(!out.contains(&t), "{out}");
+    }
+    assert!(page.contains("hypothesis (withheld: E-SEC-001)."), "{page}");
 }
