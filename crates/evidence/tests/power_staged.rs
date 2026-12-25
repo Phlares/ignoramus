@@ -368,6 +368,8 @@ fn one_table_serves_every_truth_and_every_cut() {
             staged_on(&cut, &all.only(&[i]), 400, SEED),
             staged(&cut, 400, SEED)
         );
+        // Its rows and the values its searches drew do not depend on the other stratum.
+        assert_eq!(all.only(&[i]), tables(&cut, 400, SEED).unwrap());
     }
     assert_ne!(all.only(&[0]), all.only(&[1]));
     // A plan and its tables name the same strata.

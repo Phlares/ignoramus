@@ -971,6 +971,35 @@ mod tests {
     }
 
     #[test]
+    fn a_range_line_counts_the_values_clipped_at_both_ends() {
+        let group = RangeGroup {
+            stratum: "code".into(),
+            size: Shown::Is(Size::Clusters(12)),
+            under: 1,
+            over: 2,
+            values: 8,
+        };
+        let row = RangeRow {
+            fraction: 0.5,
+            lo: -1.0,
+            hi: 1.0,
+            above: 1.0,
+            below: 1.0,
+            groups: vec![group],
+        };
+        let ranges = Ranges {
+            least_margin: 0.0,
+            greatest_margin: 0.0,
+            rows: vec![row],
+        };
+        let line = &ranges.lines()[0];
+        assert!(
+            line.contains("; clips 3 of 8 lender values in code."),
+            "{line}"
+        );
+    }
+
+    #[test]
     fn a_number_prints_with_four_significant_digits() {
         let printed = [-4.59122, 1.0, -0.0, 0.59122, 12345.6, 0.00012346].map(digits);
         assert_eq!(
