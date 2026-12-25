@@ -62,6 +62,8 @@ Constants:
 Open:
 
 - A second selection rule (best worst stratum) waits for a decision (#75). The selection forecast shows what it would pick from the lending study.
+- The interval of the lending study's mean and the interval of its icc take its clusters as equal in size, at the mean number of units per cluster. When the sizes differ much, the interval of the mean is too narrow.
+- The printed cluster counts use the spread about the mean. A re-size reads the spread about 0, so it can ask for more clusters than the print shows. The gate's power does simulate the re-size.
 
 Sources:
 

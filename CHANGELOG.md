@@ -19,7 +19,7 @@ One section per version, newest first. The release notes of a version are a copy
 - `check` warns when `best-mean` picks a candidate for a hypothesis that claims two or more strata (`W-SEL-001`).
 - `review` prints the study and the hypothesis that a `data` entry of `[[basis]]` names.
 - `check --json` has two new keys: `basis`, and `consequence` in each item of `power`. Its schema number stays 1.
-- For a plan with a re-size, `check --json` and `review` are faster, because the power curve now computes the re-size table once. On one machine, a plan with 42 confirmation and 2,933 reserve clusters took 73 s with the new prints, where the last build took 205 s. A plan with no re-size takes longer than before, because of the new prints.
+- For a plan with a re-size, `check --json` and `review` are faster, because the power curve now computes the re-size table once. On one machine, a plan with 42 confirmation and 2,933 reserve clusters took 73 s with the new prints, where the last build took 205 s. For a plan with no re-size both take longer, because of the new prints: a plan with 85 confirmation clusters took 6 s, where the last build took 0.4 s.
 - The hash of the rules is new. A plan that sets `pins.rule_base` must take the new hash.
 
 ## 0.1.0 - 2026-12-24
