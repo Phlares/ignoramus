@@ -663,8 +663,7 @@ fn render_json(a: &Assessed) -> Result<String, CliError> {
             // counts no clusters; else a count, or `">{CAP}"` beyond the cap.
             let needed = match (p.power >= p.target || p.resized, p.needed) {
                 (true, _) => Value::Null,
-                (false, Some(n)) => json!(n),
-                (false, None) => json!(format!(">{}", rules::CAP)),
+                (false, needed) => json!(rules::Size::of(needed)),
             };
             json!({
                 "hypothesis": p.hypothesis,

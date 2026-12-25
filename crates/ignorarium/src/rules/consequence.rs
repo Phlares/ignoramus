@@ -1,17 +1,29 @@
 //! What the values a plan declares lead to, for one hypothesis the power gate simulates.
 //! `check --json` and `review` print it. It sizes nothing, and no rule reads it.
-use super::named::{Lent, Simulation, cut, decimals, fault, in_group, shown};
+use super::named::{Lent, LentGroup, Simulation, cut, decimals, fault, in_group, shown};
+use super::{CAP, CheckCtx};
+use crate::seed::seed;
+use evidence::claim::{Statistic, clipped};
+use evidence::power::mean_sd;
 use evidence::{Error, quantile};
 use serde::Serialize;
+use serde_json::Value;
 
 /// The level of every interval, two-sided.
 pub const INTERVAL: f64 = 0.95;
+
+/// The shares of the distance from the margins to the declared range's ends at which a range
+/// row sizes.
+pub const RANGES: [f64; 4] = [1.0, 0.75, 0.5, 0.25];
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Consequence {
     pub per_group: PerGroup,
     /// One per contrast the hypothesis stands for, in the order of the candidates.
     pub at_lender: Vec<AtLender>,
+    /// `None` for a quantile claim, which has no range.
+    pub range: Option<Ranges>,
+    pub spread: Vec<Spread>,
 }
 
 /// A number, or why it is left out.
@@ -92,12 +104,185 @@ pub struct LenderMean {
     pub mean: Ends<f64>,
 }
 
-/// The consequence of what the gate simulated in `s`.
-pub(super) fn of(s: &Simulation) -> Consequence {
+/// A count of clusters.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Size {
+    Clusters(u32),
+    /// `>16384`: the search ended at [`CAP`].
+    Past(String),
+}
+
+impl Size {
+    /// The count a search found, `None` when it reached [`CAP`].
+    pub fn of(found: Option<u32>) -> Size {
+        found.map_or_else(|| Size::Past(format!(">{CAP}")), Size::Clusters)
+    }
+
+    fn text(&self) -> String {
+        match self {
+            Size::Clusters(n) => n.to_string(),
+            Size::Past(past) => past.clone(),
+        }
+    }
+}
+
+/// The size each group needs when the statistic's range ends nearer the margins.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Ranges {
+    pub least_margin: f64,
+    pub greatest_margin: f64,
+    /// One per share of [`RANGES`] whose range holds `power_at` strictly inside.
+    pub rows: Vec<RangeRow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RangeRow {
+    pub fraction: f64,
+    pub lo: f64,
+    pub hi: f64,
+    /// From the greatest margin to `hi`.
+    pub above: f64,
+    /// From the least margin to `lo`.
+    pub below: f64,
+    pub groups: Vec<RangeGroup>,
+}
+
+/// The size at the gate's own spread, and how many of the lender's unit values, over every
+/// contrast, lie under and over the range.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RangeGroup {
+    pub stratum: String,
+    pub size: Shown<Size>,
+    pub under: u64,
+    pub over: u64,
+    pub values: u64,
+}
+
+/// The estimate a borrowed number came from.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LentBy {
+    pub pick: Option<String>,
+    pub pooled: bool,
+    pub clusters: u64,
+}
+
+/// Where the sd and the icc of one group came from.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Spread {
+    pub stratum: String,
+    pub sd: LentBy,
+    pub icc: LentBy,
+    /// `None` for a quantile claim: a size rests on one observation per cluster, which a
+    /// quantile does not give.
+    pub sizes: Option<SpreadSizes>,
+}
+
+/// The borrowed icc and the sd of a cluster mean at the plan's cluster sizes, each with its
+/// interval, and the size the group needs over the interval of that sd.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SpreadSizes {
+    pub icc: Ends<f64>,
+    pub cluster_sd: Ends<f64>,
+    pub clusters: Ends<Shown<Size>>,
+}
+
+/// The consequence of what the gate simulated for hypothesis `h` in `s`.
+pub(super) fn of(ctx: &CheckCtx, h: &Value, s: &Simulation) -> Consequence {
     let contrasts = s.loan.groups.first().map_or(0, |g| g.lent.len());
+    let id = h.get("id").and_then(Value::as_str).unwrap_or_default();
+    let size = |i: usize, sd: f64, stat: Statistic, label: String| -> Shown<Size> {
+        let seed = seed(&ctx.spec_hash, &format!("size/{id}/{label}"));
+        s.size(i, sd, stat, seed).map(Size::of).into()
+    };
     Consequence {
         per_group: per_group(s),
         at_lender: (0..contrasts).map(|c| at_lender(s, c)).collect(),
+        range: ranges(s, &size),
+        spread: (s.loan.groups.iter().enumerate())
+            .map(|(i, g)| spread(s, i, g, &size))
+            .collect(),
+    }
+}
+
+/// The size of group `i` for cluster means of an sd read by a statistic, on the seed of a
+/// label.
+type Sizing<'a> = &'a dyn Fn(usize, f64, Statistic, String) -> Shown<Size>;
+
+/// The sd of a cluster mean of group `i`, as the gate sizes with it.
+fn cluster_sd(s: &Simulation, i: usize) -> f64 {
+    let g = &s.groups[i];
+    mean_sd(g.sd, g.icc, &g.clusters)
+}
+
+fn ranges(s: &Simulation, size: Sizing) -> Option<Ranges> {
+    let Statistic::Mean { lo, hi } = s.stat() else {
+        return None;
+    };
+    let margins = || s.shape().0.iter().map(|b| b.margin);
+    let least = margins().fold(f64::INFINITY, f64::min);
+    let greatest = margins().fold(f64::NEG_INFINITY, f64::max);
+    let row = |fraction: f64| {
+        // At share 1 each end is the declared one to the bit.
+        let toward = |margin: f64, end: f64| (1.0 - fraction) * margin + fraction * end;
+        let (lo, hi) = (toward(least, lo), toward(greatest, hi));
+        let stat = Statistic::Mean { lo, hi };
+        let groups = s.loan.groups.iter().enumerate().map(|(i, g)| {
+            let values: Vec<f64> = g.lent.iter().flat_map(|l| l.values.clone()).collect();
+            let (under, over) = clipped(&stat, &values).unwrap_or_default();
+            let label = format!("range/{}/{fraction}", g.input.stratum);
+            RangeGroup {
+                stratum: name(&g.input.stratum),
+                size: size(i, cluster_sd(s, i), stat, label),
+                under,
+                over,
+                values: values.len() as u64,
+            }
+        });
+        (lo < s.at && s.at < hi).then(|| RangeRow {
+            fraction,
+            lo,
+            hi,
+            above: hi - greatest,
+            below: least - lo,
+            groups: groups.collect(),
+        })
+    };
+    Some(Ranges {
+        least_margin: least,
+        greatest_margin: greatest,
+        rows: RANGES.into_iter().filter_map(row).collect(),
+    })
+}
+
+fn spread(s: &Simulation, i: usize, g: &LentGroup, size: Sizing) -> Spread {
+    let by = |l: &Lent| LentBy {
+        pick: l.pick.as_deref().map(|p| shown(p).to_string()),
+        pooled: l.pooled,
+        clusters: l.clusters,
+    };
+    let kept = &g.lent[g.sd_from];
+    let sizes = || {
+        let cluster_sd = sd_interval(kept, cluster_sd(s, i));
+        let at = |sd: f64, end: &str| {
+            let label = format!("spread/{}/{end}", g.input.stratum);
+            size(i, sd, s.stat(), label)
+        };
+        SpreadSizes {
+            icc: icc_interval(kept),
+            clusters: Ends {
+                low: at(cluster_sd.low, "low"),
+                at: at(cluster_sd.at, "at"),
+                high: at(cluster_sd.high, "high"),
+            },
+            cluster_sd,
+        }
+    };
+    Spread {
+        stratum: name(&g.input.stratum),
+        sd: by(kept),
+        icc: by(&g.lent[g.icc_from]),
+        sizes: matches!(s.stat(), Statistic::Mean { .. }).then(sizes),
     }
 }
 
@@ -171,6 +356,38 @@ fn mean_interval(l: &Lent) -> Ends<f64> {
     }
 }
 
+/// The estimate's icc with the exact F interval of the one-way normal model, floored at 0. With
+/// no degree of freedom it bounds nothing: 0 to 1.
+fn icc_interval(l: &Lent) -> Ends<f64> {
+    let (k, m) = (l.clusters as f64, units_per_cluster(l));
+    let own = 1.0 - l.icc;
+    let end = |p: f64, open: f64| {
+        quantile::f(p, k - 1.0, l.units as f64 - k).map_or(open, |q| {
+            // (F / q - 1) / (F / q + m - 1) with F = 1 + m icc / own, times own q / own q.
+            let f = own + m * l.icc;
+            ((f - own * q) / (f + (m - 1.0) * own * q)).max(0.0)
+        })
+    };
+    Ends {
+        low: end((1.0 + INTERVAL) / 2.0, 0.0),
+        at: l.icc,
+        high: end((1.0 - INTERVAL) / 2.0, 1.0),
+    }
+}
+
+/// `sd`, a sd that rests on the estimate's clusters, with its chi-square interval on
+/// clusters - 1 degrees of freedom. One cluster bounds nothing.
+fn sd_interval(l: &Lent, sd: f64) -> Ends<f64> {
+    let df = l.clusters as f64 - 1.0;
+    let end =
+        |p: f64, open: f64| quantile::chi_square(p, df).map_or(open, |q| sd * (df / q).sqrt());
+    Ends {
+        low: end((1.0 + INTERVAL) / 2.0, 0.0),
+        at: sd,
+        high: end((1.0 - INTERVAL) / 2.0, f64::INFINITY),
+    }
+}
+
 /// `x` with four significant digits: -4.5912 is `-4.591`, 1 is `1`.
 fn digits(x: f64) -> String {
     let rounded: f64 = format!("{x:.3e}").parse().unwrap_or(x);
@@ -202,6 +419,8 @@ impl Consequence {
     pub fn lines(&self, target: f64) -> Vec<String> {
         std::iter::once(self.per_group.line(target))
             .chain(self.at_lender.iter().map(|a| a.line(target)))
+            .chain(self.range.iter().flat_map(Ranges::lines))
+            .chain(self.spread.iter().map(Spread::line))
             .collect()
     }
 }
@@ -246,6 +465,82 @@ impl AtLender {
             decimals(target),
             means.join("; ")
         )
+    }
+}
+
+impl Ranges {
+    fn lines(&self) -> Vec<String> {
+        let (above, below) = if self.least_margin == self.greatest_margin {
+            ("above the margin", "below")
+        } else {
+            ("above the upper margin", "below the lower margin")
+        };
+        let line = |r: &RangeRow| {
+            let noun = |i: usize, noun: &'static str| if i == 0 { noun } else { "" };
+            let sizes: Vec<String> = (r.groups.iter().enumerate())
+                .map(|(i, g)| {
+                    let size = g.size.text(|n| n.text() + noun(i, " clusters"));
+                    format!("{size} in {}", in_group(&g.stratum))
+                })
+                .collect();
+            let clips: Vec<String> = (r.groups.iter().enumerate())
+                .map(|(i, g)| {
+                    let clipped = g.under + g.over;
+                    let of = noun(i, " lender values");
+                    format!("{clipped} of {}{of} in {}", g.values, in_group(&g.stratum))
+                })
+                .collect();
+            let then = match r.groups.iter().any(|g| g.under + g.over > 0) {
+                false => "",
+                true if r.fraction == 1.0 => " The gate's spread is that of the clipped values.",
+                true => " This range clips; the spread would be smaller after a refit.",
+            };
+            format!(
+                "Range [{}, {}], {} {above} and {} {below}: {}; clips {}.{then}",
+                digits(r.lo),
+                digits(r.hi),
+                digits(r.above),
+                digits(r.below),
+                sizes.join(", "),
+                clips.join(", ")
+            )
+        };
+        self.rows.iter().map(line).collect()
+    }
+}
+
+impl LentBy {
+    /// `arm-a (4 clusters)`, or `4 clusters` for a contrast that names no pick.
+    fn text(&self) -> String {
+        let clusters = lenders(self.clusters, self.pooled);
+        match &self.pick {
+            Some(p) => format!("{p} ({clusters})"),
+            None => clusters,
+        }
+    }
+}
+
+impl Spread {
+    fn line(&self) -> String {
+        let from = if self.sd == self.icc {
+            format!("sd and icc from {}", self.sd.text())
+        } else {
+            format!("sd from {}, icc from {}", self.sd.text(), self.icc.text())
+        };
+        let sizes = self.sizes.as_ref().map_or(String::new(), |s| {
+            let n = s.clusters.map(|n| n.text(Size::text));
+            format!(
+                " icc {} {}; sd of a cluster mean {} {}; clusters needed at the low end, the estimate and the high end: {}, {}, {}.",
+                digits(s.icc.at),
+                between(&s.icc),
+                digits(s.cluster_sd.at),
+                between(&s.cluster_sd),
+                n.low,
+                n.at,
+                n.high
+            )
+        });
+        format!("Spread in {}: {from}.{sizes}", in_group(&self.stratum))
     }
 }
 

@@ -34,8 +34,7 @@
               "needed": {
                 "oneOf": [
                   { "type": "null" },
-                  { "$ref": "#/$defs/count" },
-                  { "type": "string", "pattern": "^>[0-9]+$" }
+                  { "$ref": "#/$defs/size" }
                 ]
               },
               "curve": {
@@ -229,6 +228,27 @@
       "required": ["left_out"],
       "properties": { "left_out": { "type": "string" } }
     },
+    "size": {
+      "oneOf": [
+        { "$ref": "#/$defs/count" },
+        { "type": "string", "pattern": "^>[0-9]+$" }
+      ]
+    },
+    "sizeShown": {
+      "oneOf": [
+        { "$ref": "#/$defs/size" },
+        { "$ref": "#/$defs/leftOut" }
+      ]
+    },
+    "lentBy": {
+      "type": "object",
+      "required": ["pick", "pooled", "clusters"],
+      "properties": {
+        "pick": { "type": ["string", "null"] },
+        "pooled": { "type": "boolean" },
+        "clusters": { "$ref": "#/$defs/count" }
+      }
+    },
     "powerShown": {
       "oneOf": [
         { "type": "number" },
@@ -246,7 +266,7 @@
     },
     "consequence": {
       "type": "object",
-      "required": ["per_group", "at_lender"],
+      "required": ["per_group", "at_lender", "range", "spread"],
       "properties": {
         "per_group": {
           "type": "object",
@@ -294,6 +314,81 @@
                   "at": { "$ref": "#/$defs/powerShown" },
                   "high": { "$ref": "#/$defs/powerShown" }
                 }
+              }
+            }
+          }
+        },
+        "range": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["least_margin", "greatest_margin", "rows"],
+              "properties": {
+                "least_margin": { "type": "number" },
+                "greatest_margin": { "type": "number" },
+                "rows": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["fraction", "lo", "hi", "above", "below", "groups"],
+                    "properties": {
+                      "fraction": { "type": "number" },
+                      "lo": { "type": "number" },
+                      "hi": { "type": "number" },
+                      "above": { "type": "number" },
+                      "below": { "type": "number" },
+                      "groups": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": ["stratum", "size", "under", "over", "values"],
+                          "properties": {
+                            "stratum": { "type": "string" },
+                            "size": { "$ref": "#/$defs/sizeShown" },
+                            "under": { "$ref": "#/$defs/count" },
+                            "over": { "$ref": "#/$defs/count" },
+                            "values": { "$ref": "#/$defs/count" }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "spread": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["stratum", "sd", "icc", "sizes"],
+            "properties": {
+              "stratum": { "type": "string" },
+              "sd": { "$ref": "#/$defs/lentBy" },
+              "icc": { "$ref": "#/$defs/lentBy" },
+              "sizes": {
+                "oneOf": [
+                  { "type": "null" },
+                  {
+                    "type": "object",
+                    "required": ["icc", "cluster_sd", "clusters"],
+                    "properties": {
+                      "icc": { "$ref": "#/$defs/ends" },
+                      "cluster_sd": { "$ref": "#/$defs/ends" },
+                      "clusters": {
+                        "type": "object",
+                        "required": ["low", "at", "high"],
+                        "properties": {
+                          "low": { "$ref": "#/$defs/sizeShown" },
+                          "at": { "$ref": "#/$defs/sizeShown" },
+                          "high": { "$ref": "#/$defs/sizeShown" }
+                        }
+                      }
+                    }
+                  }
+                ]
               }
             }
           }

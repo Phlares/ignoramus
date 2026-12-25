@@ -4,16 +4,25 @@ mod common;
 use common::{Arms, EVEN, Lender, Planned, borrower};
 use evidence::Tail;
 use evidence::claim::{Bound, Statistic};
-use evidence::power::{Plan, Stratum, simulate};
+use evidence::power::{
+    CAP, Plan, Staged, StagedStratum, Stratum, clusters_needed, simulate, staged,
+};
 use evidence::rng::Rng;
-use ignorarium::rules::{self, CheckCtx, Consequence, Power, Shown};
+use ignorarium::rules::{self, CheckCtx, Consequence, Power, Ranges, Shown, Size, SpreadSizes};
 use ignorarium::seed::seed;
 use serde_json::{Value, json};
+use std::sync::OnceLock;
 use tempfile::TempDir;
 
 /// The base plan: H1 over `EVEN`'s two strata, with 40 and 45 confirmation clusters.
 fn base() -> Value {
     plan_of(EVEN, 3, &[40, 45], 0)
+}
+
+/// `base` in a box whose lender measured `EVEN`, computed once.
+fn even() -> &'static (Power, Consequence) {
+    static EVEN_CASE: OnceLock<(Power, Consequence)> = OnceLock::new();
+    EVEN_CASE.get_or_init(|| in_box(&base(), Lender::of(EVEN).in_memory()))
 }
 
 fn plan_of<const N: usize>(
@@ -67,7 +76,7 @@ fn near(a: f64, b: f64) {
 
 #[test]
 fn each_stratum_has_its_own_power_and_the_joint_is_near_their_product() {
-    let (p, c) = in_box(&base(), Lender::of(EVEN).in_memory());
+    let (p, c) = even();
     assert_eq!(c.per_group.target, 0.8f64.powf(0.5));
     let names: Vec<&str> = c.per_group.groups.iter().map(|g| &*g.stratum).collect();
     assert_eq!(names, ["code", "article"]);
@@ -97,10 +106,9 @@ fn one_group_alone_is_the_gates_power_to_the_bit() {
 #[test]
 fn a_stratum_of_a_resize_study_keeps_its_target_and_its_table() {
     // The cut to one stratum still sizes for 0.8^(1/2) with that stratum's own table.
-    use evidence::power::{Staged, StagedStratum, staged};
     let arms: Arms = &[
         EVEN[0],
-        ("article", &[&[[-2.0, -4.0], [4.0, 2.5]] as &[_]; 4]),
+        ("article", &[&[[0.0, -2.25], [2.0, 0.75]] as &[_]; 4]),
     ];
     let plan = plan_of(arms, 3, &[20, 30], 60);
     let c = of(&plan, &Lender::of(arms));
@@ -122,15 +130,15 @@ fn a_stratum_of_a_resize_study_keeps_its_target_and_its_table() {
         target_each: 0.8f64.powf(0.5),
     };
     let alone = |plan: Staged| staged(&plan, 4000, seed(&[0; 32], "power/H1")).unwrap();
-    let (code, article) = (alone(table(20, 2.0)), alone(table(30, 21.125)));
-    assert!(code > 0.0 && code != article, "{code} {article}");
+    let (code, article) = (alone(table(20, 2.0)), alone(table(30, 4.5)));
+    assert!(code > 0.0 && article > 0.0, "{code} {article}");
     let each: Vec<f64> = c.per_group.groups.iter().map(|g| is(&g.power)).collect();
     assert_eq!(each, [code, article]);
 }
 
 #[test]
 fn the_lenders_mean_has_a_t_interval_on_its_clusters() {
-    let c = of(&base(), &Lender::of(EVEN));
+    let c = &even().1;
     let picks: Vec<_> = c.at_lender.iter().map(|a| a.pick.as_deref()).collect();
     assert_eq!(picks, [Some("arm-a"), Some("arm-b")]);
     // The half-width is 3.182446305284263 x 1 / sqrt(4).
@@ -146,7 +154,7 @@ fn the_lenders_mean_has_a_t_interval_on_its_clusters() {
 #[test]
 fn a_pick_past_the_margin_in_one_stratum_has_no_chance() {
     // arm-a passes easily in code (-3) and sits past the margin in article (1).
-    let c = of(&base(), &Lender::of(EVEN));
+    let c = &even().1;
     let [a, b] = &c.at_lender[..] else {
         panic!("{c:?}")
     };
@@ -233,4 +241,247 @@ fn a_quantile_claim_puts_the_units_mean_at_the_lenders_mean() {
     assert!(b > 0.0 && b < 1.0, "{b}");
     assert_eq!(c.at_lender[1].power.at, Shown::Is(b));
     assert_eq!(c.at_lender[0].power.at, Shown::Is(by_hand([-3.0, 1.0])));
+}
+
+fn ranges(c: &Consequence) -> &Ranges {
+    c.range.as_ref().expect("a mean claim")
+}
+
+fn sizes(c: &Consequence, group: usize) -> &SpreadSizes {
+    c.spread[group].sizes.as_ref().expect("a mean claim")
+}
+
+#[test]
+fn range_rows_scale_both_ends_toward_the_margins() {
+    let plan = hyp(base(), "claim", json!({ "within": [-1.0, 1.0] }));
+    let plan = hyp(plan, "statistic", json!({ "mean": [-9.0, 5.0] }));
+    let c = of(&hyp(plan, "power_at", json!(0.0)), &Lender::of(EVEN));
+    let r = ranges(&c);
+    assert_eq!((r.least_margin, r.greatest_margin), (-1.0, 1.0));
+    let ends: Vec<_> = r.rows.iter().map(|r| (r.lo, r.hi)).collect();
+    assert_eq!(ends, [(-9.0, 5.0), (-7.0, 4.0), (-5.0, 3.0), (-3.0, 2.0)]);
+    let away: Vec<_> = r
+        .rows
+        .iter()
+        .map(|r| (r.fraction, r.above, r.below))
+        .collect();
+    let want = [
+        (1.0, 4.0, 8.0),
+        (0.75, 3.0, 6.0),
+        (0.5, 2.0, 4.0),
+        (0.25, 1.0, 2.0),
+    ];
+    assert_eq!(away, want);
+}
+
+#[test]
+fn a_row_that_does_not_hold_power_at_is_left_out() {
+    // At 0.25 the range is [-1, 1], and `power_at` is its end.
+    let c = &even().1;
+    let held: Vec<f64> = ranges(&c).rows.iter().map(|r| r.fraction).collect();
+    assert_eq!(held, [1.0, 0.75, 0.5]);
+}
+
+#[test]
+fn a_row_counts_the_lender_values_it_clips() {
+    let c = &even().1;
+    let counts = |row: usize| -> Vec<_> {
+        let groups = &ranges(c).rows[row].groups;
+        (groups.iter())
+            .map(|g| (&*g.stratum, g.under, g.over, g.values))
+            .collect()
+    };
+    // Row 0.5 is [-2, 2]: in code the four units at -4 lie under it, those at -2 on its end.
+    assert_eq!(counts(0), [("code", 0, 0, 16), ("article", 0, 0, 16)]);
+    assert_eq!(counts(2), [("code", 4, 0, 16), ("article", 0, 0, 16)]);
+    let mut raised = EVEN.to_vec();
+    raised[1].1 = &[&[[3.0, -1.75], [2.0, 0.25]] as &[_]; 4];
+    let c = of(&base(), &Lender::of(&raised));
+    let g = &ranges(&c).rows[2].groups[1];
+    assert_eq!((g.under, g.over), (0, 4));
+}
+
+/// The count one stratum needs at -1 when its cluster means have sd `sd`, for 0.8^(1/2).
+fn needed(sd: f64, half_range: f64, label: &str) -> Shown<Size> {
+    let plan = Plan {
+        stat: Statistic::Mean {
+            lo: -half_range,
+            hi: half_range,
+        },
+        bounds: vec![Bound {
+            tail: Tail::Lower,
+            margin: 0.0,
+        }],
+        strata: vec![Stratum {
+            sizes: vec![2],
+            sd,
+            icc: 1.0,
+            unit_mean: -1.0,
+        }],
+        level: 0.005,
+    };
+    let n = clusters_needed(&plan, 0.8f64.powf(0.5), 4000, seed(&[0; 32], label), CAP);
+    Shown::Is(Size::Clusters(n.unwrap().unwrap()))
+}
+
+#[test]
+fn a_size_is_the_search_on_that_one_stratum() {
+    let c = &even().1;
+    let size = |row: usize, group: usize| ranges(c).rows[row].groups[group].size.clone();
+    assert_eq!(size(0, 0), needed(1.0, 4.0, "size/H1/range/code/1"));
+    assert_eq!(size(1, 1), needed(1.0, 3.0, "size/H1/range/article/0.75"));
+    let s = sizes(&c, 0);
+    assert_eq!(s.clusters.at, needed(1.0, 4.0, "size/H1/spread/code/at"));
+    assert_eq!(
+        s.clusters.low,
+        needed(s.cluster_sd.low, 4.0, "size/H1/spread/code/low")
+    );
+    assert_eq!(
+        s.clusters.high,
+        needed(s.cluster_sd.high, 4.0, "size/H1/spread/code/high")
+    );
+}
+
+fn count(s: &Shown<Size>) -> u32 {
+    match s {
+        Shown::Is(Size::Clusters(n)) => *n,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_narrower_range_needs_no_more_clusters() {
+    let c = &even().1;
+    let per_row: Vec<u32> = (ranges(&c).rows.iter())
+        .map(|r| count(&r.groups[0].size))
+        .collect();
+    assert!(per_row.windows(2).all(|w| w[1] <= w[0]), "{per_row:?}");
+    assert!(per_row[2] < per_row[0], "{per_row:?}");
+}
+
+#[test]
+fn a_size_past_the_cap_prints_as_needed_does() {
+    // Two clusters in reserve: a re-size meets no z floor, so the gate simulates this plan.
+    // The range ends just past `power_at`, so only the declared one is a row.
+    let arms: Arms = &[("code", &[&[[0.0, 0.5], [2.0, 2.5]] as &[_]; 4])];
+    let plan = hyp(plan_of(arms, 3, &[4], 2), "power_at", json!(-0.01));
+    let plan = hyp(plan, "statistic", json!({ "mean": [-0.0105, 4.0] }));
+    // The higher the target, the fewer replicates show that a count misses it.
+    let mut plan = plan;
+    plan["design"]["power"] = json!(0.99);
+    let c = of(&plan, &Lender::of(arms));
+    let [row] = &ranges(&c).rows[..] else {
+        panic!("{c:?}")
+    };
+    assert_eq!(row.groups[0].size, Shown::Is(Size::Past(">16384".into())));
+}
+
+/// One stratum of 5 clusters of 4 units for both arms, whose stored estimates are set to `var`
+/// and `icc`. The values stay inside every range, so the record stands.
+fn five(var: f64, icc: f64) -> Lender {
+    let arms: Arms = &[(
+        "code",
+        &[&[[-1.0, -1.0], [-0.5, -0.5], [0.5, 0.5], [1.0, 1.0]] as &[_]; 5],
+    )];
+    let mut lender = Lender::of(arms);
+    for e in lender.estimates() {
+        (e["var"], e["icc"]) = (json!(var), json!(icc));
+    }
+    lender
+}
+
+fn one_stratum() -> Value {
+    plan_of(&EVEN[..1], 3, &[40], 0)
+}
+
+#[test]
+fn the_spread_has_the_row_seven_intervals() {
+    let icc = |icc: f64| {
+        let c = of(&one_stratum(), &five(0.04, icc));
+        let e = &sizes(&c, 0).icc;
+        near(e.at, icc);
+        (e.low, e.high)
+    };
+    let (low, high) = icc(0.0);
+    assert_eq!(low, 0.0);
+    near(high, 0.6568450331897397);
+    let (low, high) = icc(0.7028);
+    near(low, 0.3042588970351249);
+    near(high, 0.9572367833725453);
+    // The plan's clusters give 2 units, so with icc 0 a cluster mean has variance var / 2.
+    let c = of(&one_stratum(), &five(2.0 * 0.02456 * 0.02456, 0.0));
+    let sd = &sizes(&c, 0).cluster_sd;
+    near(sd.at, 0.02456);
+    near(sd.low, 0.0147147098971345);
+    near(sd.high, 0.07057452637296105);
+}
+
+#[test]
+fn an_icc_of_one_gives_one_at_both_ends() {
+    let c = of(&one_stratum(), &five(0.04, 1.0));
+    let e = &sizes(&c, 0).icc;
+    assert_eq!((e.low, e.at, e.high), (1.0, 1.0, 1.0));
+    for part in [json!(c.spread), json!(c.at_lender), json!(c.range)] {
+        assert!(!part.to_string().contains("null"), "{part}");
+    }
+}
+
+#[test]
+fn a_lender_whose_clusters_agree_exactly_has_finite_intervals() {
+    let c = &even().1;
+    for part in [json!(c.spread), json!(c.at_lender), json!(c.range)] {
+        assert!(!part.to_string().contains("null"), "{part}");
+    }
+    let s = sizes(&c, 0);
+    assert_eq!((s.icc.low, s.icc.at), (0.0, 0.0));
+    assert!(s.icc.high > 0.0 && s.icc.high < 1.0, "{s:?}");
+    assert!(count(&s.clusters.low) < count(&s.clusters.at), "{s:?}");
+    assert!(count(&s.clusters.at) < count(&s.clusters.high), "{s:?}");
+}
+
+#[test]
+fn a_spread_names_the_contrast_the_gate_kept() {
+    // arm-b is the noisier arm, and arm-a's own estimate in code is taken out: the group
+    // consulted the pooled estimate, the kept pair did not come from it.
+    let arms: Arms = &[
+        ("code", &[&[[-1.0, -2.25], [0.0, 0.75]] as &[_]; 4]),
+        ("article", &[&[[-1.0, -2.25], [0.0, 0.75]] as &[_]; 4]),
+    ];
+    let mut lender = Lender::of(arms);
+    let own = |e: &Value| e["hypothesis"] == "A" && e["stratum"] == "code";
+    lender
+        .bodies
+        .retain(|(kind, e)| *kind != "estimate" || !own(e));
+    lender
+        .bodies
+        .iter_mut()
+        .find(|(k, _)| *k == "analysis")
+        .unwrap()
+        .1["estimates"] = json!(5);
+    let c = of(&base(), &lender);
+    assert!(c.at_lender[0].groups[0].pooled);
+    let code = &c.spread[0];
+    for from in [&code.sd, &code.icc] {
+        assert_eq!(
+            (from.pick.as_deref(), from.pooled, from.clusters),
+            (Some("arm-b"), false, 4)
+        );
+    }
+}
+
+#[test]
+fn a_quantile_claim_names_lenders_and_no_size() {
+    let mut lender = Lender::of(EVEN);
+    for e in lender.estimates() {
+        let a = e["hypothesis"] == "A";
+        e["var"] = json!(if a { 9.0 } else { 1.0 });
+        e["icc"] = json!(if a { 0.1 } else { 0.4 });
+    }
+    let plan = hyp(base(), "statistic", json!({ "quantile": 0.5 }));
+    let c = of(&plan, &lender);
+    assert_eq!(c.range, None);
+    let code = &c.spread[0];
+    assert_eq!(code.sizes, None);
+    assert_eq!(code.sd.pick.as_deref(), Some("arm-a"));
+    assert_eq!(code.icc.pick.as_deref(), Some("arm-b"));
 }

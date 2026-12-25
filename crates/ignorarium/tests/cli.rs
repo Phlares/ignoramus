@@ -3239,6 +3239,8 @@ fn check_json_holds_a_consequence_per_power_and_the_schema_names_it() {
         ("/power/0", "consequence"),
         ("/power/0/consequence", "per_group"),
         ("/power/0/consequence", "at_lender"),
+        ("/power/0/consequence", "range"),
+        ("/power/0/consequence", "spread"),
         ("/power/0/consequence/at_lender/0/power", "low"),
     ] {
         let mut cut = v.clone();
@@ -3343,4 +3345,77 @@ fn an_unsafe_name_prints_as_name() {
             "{text}"
         );
     }
+}
+
+#[test]
+fn review_prints_the_range_rows_and_the_spread() {
+    let (_d, home, spec) = borrowing(common::EVEN, even);
+    let c = check_json(&home, &spec, 1)["power"][0]["consequence"].clone();
+    let size = |row: usize, i: usize| c["range"]["rows"][row]["groups"][i]["size"].clone();
+    let s = &c["spread"][0]["sizes"]["clusters"];
+    let page = section(&home, &spec, "Consequences");
+    for want in [
+        format!(
+            "  - Range [-4, 4], 4 above the margin and 4 below: {} clusters in code, {} in article; clips 0 of 16 lender values in code, 0 of 16 in article.\n",
+            size(0, 0),
+            size(0, 1)
+        ),
+        format!(
+            "  - Range [-2, 2], 2 above the margin and 2 below: {} clusters in code, {} in article; clips 4 of 16 lender values in code, 0 of 16 in article. This range clips; the spread would be smaller after a refit.\n",
+            size(2, 0),
+            size(2, 1)
+        ),
+        format!(
+            "  - Spread in code: sd and icc from arm-a (4 clusters). icc 0 [0, 0.8758]; sd of a cluster mean 1 [0.5665, 3.729]; clusters needed at the low end, the estimate and the high end: {}, {}, {}.\n",
+            s["low"], s["at"], s["high"]
+        ),
+    ] {
+        assert!(page.contains(&want), "{want}{page}");
+    }
+    // Two margins at different distances, a declared range that clips, no pick, one stratum
+    // from the pooled estimate.
+    let edit = |dir: &Path| {
+        let mut plan = common::borrower(dir, &common::EVEN[..1], 3, &[40], 0);
+        plan["design"]["confirmation"]["conditions"] = json!(["selected", "arm-a"]);
+        let h = &mut plan["question"]["hypotheses"][0];
+        h["claim"] = json!({ "within": [-1.0, 1.0] });
+        h["power_at"] = json!(0.0);
+        h["statistic"] = json!({ "mean": [-3.0, 5.0] });
+        h["contrast"] = json!({ "arm-a": 1.0 });
+        plan
+    };
+    let (_d, home, spec) = borrowing(common::EVEN, edit);
+    let page = section(&home, &spec, "Consequences");
+    for want in [
+        "  - Range [-3, 5], 4 above the upper margin and 2 below the lower margin: ",
+        "; clips 4 of 8 lender values in code. The gate's spread is that of the clipped values.\n",
+        "  - Spread in code: sd and icc from 4 clusters. icc ",
+    ] {
+        assert!(page.contains(want), "{want}{page}");
+    }
+    // A quantile claim whose sd and icc come from two arms, the pooled group.
+    let edit = |dir: &Path| {
+        let mut plan = even(dir);
+        let h = &mut plan["question"]["hypotheses"][0];
+        h["statistic"] = json!({ "quantile": 0.5 });
+        h["strata"] = json!([]);
+        plan
+    };
+    let (dir, home, _) = setup(|t| t);
+    let mut lender = common::Lender::of(common::EVEN);
+    for e in lender.estimates() {
+        let a = e["hypothesis"] == "A";
+        (e["var"], e["icc"]) = if a {
+            (json!(9.0), json!(0.1))
+        } else {
+            (json!(1.0), json!(0.4))
+        };
+    }
+    lender.plant(&Home::open_at(&home).unwrap());
+    let spec = dir.path().join("spec.toml");
+    std::fs::write(&spec, toml::to_string(&edit(dir.path())).unwrap()).unwrap();
+    let page = section(&home, &spec, "Consequences");
+    let want = "  - Spread in the pooled group: sd from arm-a (8 clusters), icc from arm-b (8 clusters).\n";
+    assert!(page.contains(want), "{page}");
+    assert!(!page.contains("Range"), "{page}");
 }

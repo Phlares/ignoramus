@@ -1112,7 +1112,7 @@ pub fn power(spec: &Value, ctx: &CheckCtx) -> Vec<Power> {
 /// some point is left out.
 pub fn powers(spec: &Value, ctx: &CheckCtx) -> Vec<(Power, Vec<Curve>, Consequence)> {
     (simulated(spec, ctx).into_iter())
-        .map(|(_, p, s)| (p, s.curves(), consequence::of(&s)))
+        .map(|(h, p, s)| (p, s.curves(), consequence::of(ctx, h.1, &s)))
         .collect()
 }
 
@@ -1120,7 +1120,7 @@ pub fn powers(spec: &Value, ctx: &CheckCtx) -> Vec<(Power, Vec<Curve>, Consequen
 /// `register` records of a confirmatory plan.
 pub fn predictions(spec: &Value, ctx: &CheckCtx) -> Vec<GatePrediction> {
     (simulated(spec, ctx).into_iter())
-        .map(|(hypothesis, p, s)| {
+        .map(|((hypothesis, _), p, s)| {
             let (bounds, level) = s.shape();
             GatePrediction {
                 hypothesis,
@@ -1141,8 +1141,9 @@ pub fn predictions(spec: &Value, ctx: &CheckCtx) -> Vec<GatePrediction> {
         .collect()
 }
 
-/// Each confirmatory hypothesis the gate simulates, in order: its path, power and inputs.
-fn simulated(spec: &Value, ctx: &CheckCtx) -> Vec<(String, Power, Simulation)> {
+/// Each confirmatory hypothesis the gate simulates, in order, at its path, with its power and
+/// inputs.
+fn simulated<'a>(spec: &'a Value, ctx: &CheckCtx) -> Vec<((String, &'a Value), Power, Simulation)> {
     let Ok(Some(design)) = gate_design(spec, ctx) else {
         return vec![];
     };
@@ -1154,7 +1155,7 @@ fn simulated(spec: &Value, ctx: &CheckCtx) -> Vec<(String, Power, Simulation)> {
         .filter(|(_, h)| has_claim(h))
         .filter_map(
             |(path, h)| match ctx.gates.of(spec, &path, || gate(spec, ctx, h, design))? {
-                Gate::Simulated(p, s) => Some((path, p, *s)),
+                Gate::Simulated(p, s) => Some(((path, h), p, *s)),
                 _ => None,
             },
         )
@@ -1281,7 +1282,7 @@ impl Simulation {
     }
 
     /// The bounds the claim is tested at, and the level of each test.
-    fn shape(&self) -> (&[Bound], f64) {
+    pub(super) fn shape(&self) -> (&[Bound], f64) {
         match &self.model {
             Model::Fixed(plan) => (&plan.bounds, plan.level),
             Model::Staged(plan, _) => (&plan.bounds, plan.level),
