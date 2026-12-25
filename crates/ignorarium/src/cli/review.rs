@@ -4,7 +4,7 @@ use super::check::{self, Assessed, withheld};
 use super::{Ctx, Done, Run, out};
 use crate::diag::{Diagnostic, Severity, printable};
 use crate::family::MemberSpec;
-use crate::rules::{self, BasisValue};
+use crate::rules::{self, BasisValue, Curve};
 use serde_json::Value;
 use std::path::Path;
 
@@ -233,13 +233,17 @@ fn page(a: &Assessed) -> String {
     s.push_str(&est.map_or(NO_ESTIMATE.into(), |e| bullets(check::figure_lines(e))));
     let level = a.stream.iter().map(check::stream_line);
     s.push_str(&format!("\n## Level\n\n{}", bullets(level)));
-    let power = (rules::powers(&a.value, &a.ctx).into_iter()).map(|(p, curves)| {
-        let under: String = (curves.iter())
-            .map(|c| format!("\n  - {}", c.line()))
-            .collect();
-        format!("{}: {}{under}", p.hypothesis, p.sentence())
+    let powers = rules::powers(&a.value, &a.ctx);
+    let under =
+        |lines: Vec<String>| -> String { lines.iter().map(|l| format!("\n  - {l}")).collect() };
+    let power = powers.iter().map(|(p, curves, _)| {
+        let curves = under(curves.iter().map(Curve::line).collect());
+        format!("{}: {}{curves}", p.hypothesis, p.sentence())
     });
     s.push_str(&format!("\n## Power\n\n{}", bullets(power)));
+    let consequences =
+        (powers.iter()).map(|(p, _, c)| format!("{}:{}", p.hypothesis, under(c.lines(p.target))));
+    s.push_str(&format!("\n## Consequences\n\n{}", bullets(consequences)));
     let basis = rules::basis_values(v);
     let basis = basis.iter().map(basis_bullet);
     s.push_str(&format!("\n## Basis\n\n{}", bullets(basis)));

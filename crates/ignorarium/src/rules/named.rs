@@ -2,6 +2,7 @@
 //! `when` gates it like a generic rule. Each check gets the row's target pattern,
 //! selects its nodes with it, and reports only at those nodes. A check skips what
 //! is missing or mistyped: the generic rules report that.
+use super::consequence::{self, Consequence};
 use super::generic::{applies, diagnostic, join, join_key, plain_key, safe_key, select};
 use super::{BoxRecords, Check, NoRecords, REPLICATES, Rule, has_format, is_study_id};
 use crate::analysis::Source;
@@ -1025,7 +1026,7 @@ impl Power {
 
 /// `power` cut to two decimals, so a power just short of the target never prints as the
 /// target; the 1e-9 absorbs the rounding of k / REPS.
-fn cut(power: f64) -> f64 {
+pub(super) fn cut(power: f64) -> f64 {
     (power * 100.0 + 1e-9).floor() / 100.0
 }
 
@@ -1081,7 +1082,7 @@ fn shown_id(id: &str) -> &str {
 }
 
 /// A group as a sentence names it after "in": the stratum, or `the pooled group`.
-fn in_group(stratum: &str) -> &str {
+pub(super) fn in_group(stratum: &str) -> &str {
     if stratum.is_empty() {
         "the pooled group"
     } else {
@@ -1090,7 +1091,7 @@ fn in_group(stratum: &str) -> &str {
 }
 
 /// `x` with two decimals when they show it exactly, else in full: 0.8 is `0.80`, 0.999 `0.999`.
-fn decimals(x: f64) -> String {
+pub(super) fn decimals(x: f64) -> String {
     let two = format!("{x:.2}");
     if two.parse::<f64>() == Ok(x) {
         two
@@ -1107,11 +1108,11 @@ pub fn power(spec: &Value, ctx: &CheckCtx) -> Vec<Power> {
 }
 
 /// The power of each confirmatory hypothesis the gate simulates, in order, with its power
-/// curves: one per margin. A curve whose plan the simulation refuses at some point is left
-/// out.
-pub fn powers(spec: &Value, ctx: &CheckCtx) -> Vec<(Power, Vec<Curve>)> {
+/// curves, one per margin, and its consequence. A curve whose plan the simulation refuses at
+/// some point is left out.
+pub fn powers(spec: &Value, ctx: &CheckCtx) -> Vec<(Power, Vec<Curve>, Consequence)> {
     (simulated(spec, ctx).into_iter())
-        .map(|(_, p, s)| (p, s.curves()))
+        .map(|(_, p, s)| (p, s.curves(), consequence::of(&s)))
         .collect()
 }
 
@@ -1261,18 +1262,18 @@ enum Model {
 /// seed of its replicates, `alpha_share`, `power_at`, `design.power`, the groups as the plan
 /// holds them, and what they borrowed, in the same order.
 #[derive(Clone)]
-struct Simulation {
+pub(super) struct Simulation {
     model: Model,
     seed: [u8; 32],
-    share: f64,
-    at: f64,
-    target: f64,
-    groups: Vec<PredictedGroup>,
-    loan: Rc<Loan>,
+    pub(super) share: f64,
+    pub(super) at: f64,
+    pub(super) target: f64,
+    pub(super) groups: Vec<PredictedGroup>,
+    pub(super) loan: Rc<Loan>,
 }
 
 impl Simulation {
-    fn stat(&self) -> Statistic {
+    pub(super) fn stat(&self) -> Statistic {
         match &self.model {
             Model::Fixed(plan) => plan.stat,
             Model::Staged(plan, _) => plan.stat,
@@ -1291,7 +1292,7 @@ impl Simulation {
     /// each about the mean given. It runs on the gate's own seed, so the plan uncut draws the
     /// same replicates at each truth. Only the units' mean moves: a re-size still sizes at
     /// `power_at`, a group keeps its target, and no count of clusters changes.
-    fn chance(&self, units: &[(usize, f64)]) -> Result<f64, Error> {
+    pub(super) fn chance(&self, units: &[(usize, f64)]) -> Result<f64, Error> {
         match &self.model {
             Model::Fixed(plan) => {
                 let strata = (units.iter())
@@ -1324,7 +1325,7 @@ impl Simulation {
     }
 
     /// The mean of the units of group `i` that puts the statistic at `at`.
-    fn units_at(&self, i: usize, at: f64) -> (usize, f64) {
+    pub(super) fn units_at(&self, i: usize, at: f64) -> (usize, f64) {
         (i, unit_mean(self.stat(), at, self.groups[i].sd))
     }
 
@@ -1337,14 +1338,14 @@ impl Simulation {
     }
 
     /// The power each group needs on its own for `design.power` in all of them.
-    fn target_each(&self) -> f64 {
+    pub(super) fn target_each(&self) -> f64 {
         self.target.powf(1.0 / self.groups.len() as f64)
     }
 
     /// The clusters group `i` needs at `power_at` for `target_each`, when its cluster
     /// observations have sd `s` and the test reads them by `stat`, a mean. Its confirmation
     /// clusters repeat in order up to the count; `None` when [`CAP`] do not reach it.
-    fn size(
+    pub(super) fn size(
         &self,
         i: usize,
         s: f64,
@@ -1397,7 +1398,7 @@ impl Simulation {
 }
 
 /// Why the simulation refused its plan, as a diagnostic prints it.
-fn fault(e: Error) -> String {
+pub(super) fn fault(e: Error) -> String {
     match e {
         Error::Parameter("work") => {
             format!(
@@ -1984,34 +1985,34 @@ struct Concrete<'a> {
 /// What one contrast borrowed in one group: the clusters and units of the estimate, and its
 /// mean, variance and icc, or those of its refit where the clip moved a value. An icc below 0
 /// counts as 0.
-struct Lent {
+pub(super) struct Lent {
     /// The candidate the contrast takes as the pick.
-    pick: Option<String>,
+    pub(super) pick: Option<String>,
     /// The estimate is the pooled one, for a group that is a stratum.
-    pooled: bool,
-    mean: f64,
-    var: f64,
-    icc: f64,
-    clusters: u64,
-    units: u64,
+    pub(super) pooled: bool,
+    pub(super) mean: f64,
+    pub(super) var: f64,
+    pub(super) icc: f64,
+    pub(super) clusters: u64,
+    pub(super) units: u64,
     /// The unit values before the clip; empty for a quantile claim, which reads none.
-    values: Vec<f64>,
+    pub(super) values: Vec<f64>,
 }
 
 /// One group: the pair the gate sizes with, what each contrast lent, in the order of the
 /// contrasts, and the places in `lent` that the sd and the icc came from.
-struct LentGroup {
-    input: StratumInput,
-    lent: Vec<Lent>,
-    sd_from: usize,
-    icc_from: usize,
+pub(super) struct LentGroup {
+    pub(super) input: StratumInput,
+    pub(super) lent: Vec<Lent>,
+    pub(super) sd_from: usize,
+    pub(super) icc_from: usize,
 }
 
 /// What a hypothesis borrows from study `from`. `source` is there for a mean claim.
-struct Loan {
-    from: String,
-    groups: Vec<LentGroup>,
-    source: Option<Source>,
+pub(super) struct Loan {
+    pub(super) from: String,
+    pub(super) groups: Vec<LentGroup>,
+    pub(super) source: Option<Source>,
 }
 
 /// `estimate_inputs`, with `None` when a generic, shape or stage rule reports the hypothesis or
@@ -2252,7 +2253,7 @@ fn group_subject(stratum: &str) -> String {
 }
 
 /// A name read from the spec, as a diagnostic may print it.
-fn shown(name: &str) -> &str {
+pub(super) fn shown(name: &str) -> &str {
     if safe_key(name) { name } else { "<name>" }
 }
 

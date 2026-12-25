@@ -1559,6 +1559,14 @@ fn curve(margin: f64, at: f64, powers: [f64; 5]) -> Value {
     json!({ "margin": margin, "points": points })
 }
 
+/// The `power` list with the consequence, which each item must have, taken out.
+fn without_consequence(mut power: Value) -> Value {
+    for p in power.as_array_mut().unwrap() {
+        p.as_object_mut().unwrap().remove("consequence").unwrap();
+    }
+    power
+}
+
 #[test]
 fn the_gate_gives_the_same_verdict_on_every_check() {
     // The median claim sized 3 below the margin: about 93% of units lie at or below it, so
@@ -1573,7 +1581,7 @@ fn the_gate_gives_the_same_verdict_on_every_check() {
             .arg("--json")
             .assert()
             .code(code);
-        json_out(&a)["power"].clone()
+        without_consequence(json_out(&a)["power"].clone())
     };
     let first = power(1);
     assert_eq!(
@@ -2468,7 +2476,7 @@ fn a_resize_shortfall_states_no_needed_count() {
             .code(1),
     );
     assert_eq!(
-        v["power"],
+        without_consequence(v["power"].clone()),
         json!([{
             "hypothesis": "H1", "power": 0.0, "target": 0.8,
             "clusters": { "fiction": 2, "news": 2 }, "needed": null,
@@ -3179,4 +3187,160 @@ fn an_ill_formed_entry_fails_the_check() {
     });
     let a = bin(&home).arg("check").arg(&spec).assert().code(1);
     assert!(stdout(&a).contains("error[E-BAS-001]"), "{}", stdout(&a));
+}
+
+/// A box that holds the finished `pilot` of `arms`, and `plan` as a spec file beside it.
+fn borrowing(arms: common::Arms, plan: impl Fn(&Path) -> Value) -> (TempDir, PathBuf, PathBuf) {
+    let (dir, home, _) = setup(|t| t);
+    common::Lender::of(arms).plant(&Home::open_at(&home).unwrap());
+    let study = dir.path().join("study");
+    std::fs::create_dir(&study).unwrap();
+    let spec = study.join("spec.toml");
+    std::fs::write(&spec, toml::to_string(&plan(&study)).unwrap()).unwrap();
+    (dir, home, spec)
+}
+
+/// The base plan of the consequence tests: 40 and 45 confirmation clusters over `EVEN`.
+fn even(dir: &Path) -> Value {
+    common::borrower(dir, common::EVEN, 3, &[40, 45], 0)
+}
+
+/// The text of section `title` of the review page of `spec`.
+fn section(home: &Path, spec: &Path, title: &str) -> String {
+    let page = stdout(&bin(home).arg("review").arg(spec).assert());
+    let from = page.split_once(&format!("\n## {title}\n\n"));
+    let (_, rest) = from.unwrap_or_else(|| panic!("no section {title}: {page}"));
+    rest.split("\n## ").next().unwrap().to_string()
+}
+
+/// `x` cut to two decimals, as the page prints a power.
+fn cut(x: &Value) -> String {
+    let hundredths = (x.as_f64().unwrap() * 100.0 + 1e-9).floor() as u32;
+    format!("{}.{:02}", hundredths / 100, hundredths % 100)
+}
+
+#[test]
+fn check_json_holds_a_consequence_per_power_and_the_schema_names_it() {
+    let (_d, home, spec) = borrowing(common::EVEN, even);
+    let v = check_json(&home, &spec, 1);
+    let c = &v["power"][0]["consequence"];
+    assert_eq!(c["per_group"]["target"], json!(0.8f64.powf(0.5)));
+    assert_eq!(c["per_group"]["groups"][0]["stratum"], "code");
+    assert_eq!(c["at_lender"][0]["pick"], "arm-a");
+    let g = &c["at_lender"][0]["groups"][1];
+    assert_eq!(
+        (&g["stratum"], &g["pooled"]),
+        (&json!("article"), &json!(false))
+    );
+    assert_eq!((&g["clusters"], &g["mean"]["at"]), (&json!(4), &json!(1.0)));
+    assert_eq!(c["at_lender"][0]["power"]["at"], json!(0.0));
+    // The schema asks for each key: an output without one is refused.
+    for (at, key) in [
+        ("/power/0", "consequence"),
+        ("/power/0/consequence", "per_group"),
+        ("/power/0/consequence", "at_lender"),
+        ("/power/0/consequence/at_lender/0/power", "low"),
+    ] {
+        let mut cut = v.clone();
+        cut.pointer_mut(at)
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove(key)
+            .unwrap();
+        assert!(
+            !common::schema::errors_of("check", 1, &cut).is_empty(),
+            "{at}/{key}"
+        );
+    }
+    let mut left = v.clone();
+    left["power"][0]["consequence"]["per_group"]["groups"][0]["power"] =
+        json!({ "left_out": "why" });
+    common::schema::valid("check", &left);
+}
+
+#[test]
+fn check_text_prints_no_consequence() {
+    let (_d, home, spec) = borrowing(common::EVEN, even);
+    let out = stdout(&bin(&home).arg("check").arg(&spec).assert());
+    assert!(out.contains("spec: sha256:"), "{out}");
+    assert!(
+        !out.contains("onsequence") && !out.contains("lender"),
+        "{out}"
+    );
+}
+
+#[test]
+fn an_exploratory_plan_and_a_failed_floor_have_no_consequence() {
+    let (_d, home, spec) = setup(|t| t);
+    assert_eq!(check_json(&home, &spec, 0)["power"], json!([]));
+    assert_eq!(section(&home, &spec, "Consequences"), "- none\n");
+    // The z floor asks for 12 clusters per stratum.
+    let few = |dir: &Path| common::borrower(dir, common::EVEN, 3, &[5, 5], 0);
+    let (_d, home, spec) = borrowing(common::EVEN, few);
+    assert_eq!(check_json(&home, &spec, 1)["power"], json!([]));
+    assert_eq!(section(&home, &spec, "Consequences"), "- none\n");
+}
+
+#[test]
+fn review_prints_the_consequences_after_the_power() {
+    let (_d, home, spec) = borrowing(common::EVEN, even);
+    let p = check_json(&home, &spec, 1)["power"][0].clone();
+    let c = &p["consequence"];
+    let each = |i: usize| cut(&c["per_group"]["groups"][i]["power"]);
+    let a = &c["at_lender"][0]["power"];
+    let want = [
+        "- H1:".to_string(),
+        format!(
+            "  - Power per stratum, target 0.89 each: code {}, article {}.",
+            each(0),
+            each(1)
+        ),
+        format!(
+            "  - At the lender's estimate, arm-a as the pick: power 0.00; {} with every mean at its low end, 0.00 at its high end; the target is 0.80. Mean, 95% interval: code -3 [-4.591, -1.409], 4 clusters; article 1 [-0.5912, 2.591], 4 clusters.",
+            cut(&a["low"])
+        ),
+    ];
+    let page = section(&home, &spec, "Consequences");
+    assert!(page.starts_with(&(want.join("\n") + "\n")), "{page}");
+    let whole = stdout(&bin(&home).arg("review").arg(&spec).assert());
+    let at = |title: &str| whole.find(&format!("\n## {title}\n")).unwrap();
+    assert!(at("Power") < at("Consequences") && at("Consequences") < at("Basis"));
+    // One pooled group, and a contrast that names no pick.
+    let near = |t: String| common::confirmatory(t).replace("power_at = -20.0", "power_at = -3.0");
+    let (_d, home, spec) = setup(near);
+    common::pilot(&Home::open_at(&home).unwrap(), vec![common::arm_a()]);
+    let page = section(&home, &spec, "Consequences");
+    for want in [
+        "- H1:\n  - Power in the pooled group 0.64, target 0.80.\n  - At the lender's estimate: power ",
+        ". Mean, 95% interval: the pooled group 1 [",
+    ] {
+        assert!(page.contains(want), "{want}: {page}");
+    }
+    // One stratum, whose estimate comes from the pooled group.
+    let pooled = |t: String| near(t).replace("strata = []", "strata = [\"fiction\"]");
+    std::fs::write(&spec, pooled(std::fs::read_to_string(TEMPLATE).unwrap())).unwrap();
+    let power = cut(&check_json(&home, &spec, 1)["power"][0]["power"]);
+    let page = section(&home, &spec, "Consequences");
+    let line = format!("  - Power in fiction {power}, target 0.80.\n");
+    assert!(page.contains(&line), "{page}");
+    assert!(
+        page.contains("], 4 clusters, from the pooled estimate."),
+        "{page}"
+    );
+}
+
+#[test]
+fn an_unsafe_name_prints_as_name() {
+    let arms: common::Arms = &[("Bad Name", common::EVEN[0].1), common::EVEN[1]];
+    let plan = |dir: &Path| common::borrower(dir, arms, 3, &[40, 45], 0);
+    let (_d, home, spec) = borrowing(arms, plan);
+    let c = check_json(&home, &spec, 1)["power"][0]["consequence"].to_string();
+    let page = section(&home, &spec, "Consequences");
+    for text in [c, page] {
+        assert!(
+            text.contains("<name>") && !text.contains("Bad Name"),
+            "{text}"
+        );
+    }
 }

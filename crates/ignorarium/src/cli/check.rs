@@ -655,7 +655,7 @@ fn render_json(a: &Assessed) -> Result<String, CliError> {
         })
     });
     let power: Vec<Value> = (rules::powers(&a.value, &a.ctx).into_iter())
-        .map(|(p, curve)| {
+        .map(|(p, curve, consequence)| {
             let clusters: serde_json::Map<String, Value> = (p.clusters.into_iter())
                 .map(|(stratum, n)| (stratum, json!(n)))
                 .collect();
@@ -673,6 +673,7 @@ fn render_json(a: &Assessed) -> Result<String, CliError> {
                 "clusters": clusters,
                 "needed": needed,
                 "curve": curve,
+                "consequence": consequence,
             })
         })
         .collect();
