@@ -87,6 +87,11 @@ pub struct Ctx {
 }
 
 impl Ctx {
+    /// A context on the box at `home`.
+    pub fn at(home: Home) -> Ctx {
+        Ctx { home: Ok(home) }
+    }
+
     fn home(&self) -> Result<&Home, CliError> {
         self.home.as_ref().map_err(|e| CliError::usage(e.clone()))
     }
