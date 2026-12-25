@@ -148,7 +148,7 @@ fn the_lenders_mean_has_a_t_interval_on_its_clusters() {
     // The half-width is 3.182446305284263 x 1 / sqrt(4).
     let g = &c.at_lender[0].groups[0];
     assert_eq!((&*g.stratum, g.pooled, g.clusters), ("code", false, 4));
-    near(g.mean.low, -4.5912231526421314);
+    near(g.mean.low, -4.591_223_152_642_131);
     near(g.mean.at, -3.0);
     near(g.mean.high, -1.4087768473578686);
     near(c.at_lender[0].groups[1].mean.at, 1.0);
@@ -282,7 +282,7 @@ fn range_rows_scale_both_ends_toward_the_margins() {
 fn a_row_that_does_not_hold_power_at_is_left_out() {
     // At 0.25 the range is [-1, 1], and `power_at` is its end.
     let c = &even().1;
-    let held: Vec<f64> = ranges(&c).rows.iter().map(|r| r.fraction).collect();
+    let held: Vec<f64> = ranges(c).rows.iter().map(|r| r.fraction).collect();
     assert_eq!(held, [1.0, 0.75, 0.5]);
 }
 
@@ -334,7 +334,7 @@ fn a_size_is_the_search_on_that_one_stratum() {
     let size = |row: usize, group: usize| ranges(c).rows[row].groups[group].size.clone();
     assert_eq!(size(0, 0), needed(1.0, 4.0, "size/H1/range/code/1"));
     assert_eq!(size(1, 1), needed(1.0, 3.0, "size/H1/range/article/0.75"));
-    let s = sizes(&c, 0);
+    let s = sizes(c, 0);
     assert_eq!(s.clusters.at, needed(1.0, 4.0, "size/H1/spread/code/at"));
     assert_eq!(
         s.clusters.low,
@@ -356,7 +356,7 @@ fn count(s: &Shown<Size>) -> u32 {
 #[test]
 fn a_narrower_range_needs_no_more_clusters() {
     let c = &even().1;
-    let per_row: Vec<u32> = (ranges(&c).rows.iter())
+    let per_row: Vec<u32> = (ranges(c).rows.iter())
         .map(|r| count(&r.groups[0].size))
         .collect();
     assert!(per_row.windows(2).all(|w| w[1] <= w[0]), "{per_row:?}");
@@ -436,7 +436,7 @@ fn a_lender_whose_clusters_agree_exactly_has_finite_intervals() {
     for part in [json!(c.spread), json!(c.at_lender), json!(c.range)] {
         assert!(!part.to_string().contains("null"), "{part}");
     }
-    let s = sizes(&c, 0);
+    let s = sizes(c, 0);
     assert_eq!((s.icc.low, s.icc.at), (0.0, 0.0));
     assert!(s.icc.high > 0.0 && s.icc.high < 1.0, "{s:?}");
     assert!(count(&s.clusters.low) < count(&s.clusters.at), "{s:?}");
