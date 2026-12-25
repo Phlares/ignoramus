@@ -3296,7 +3296,7 @@ fn review_prints_the_consequences_after_the_power() {
     let want = [
         "- H1:".to_string(),
         format!(
-            "  - Power per stratum, target 0.89 each: code {}, article {}.",
+            "  - Power per stratum, target 0.8944 each: code {}, article {}.",
             each(0),
             each(1)
         ),

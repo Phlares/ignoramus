@@ -7,6 +7,7 @@ use super::named::{
 use super::{BasisEntry, CAP, CheckCtx, Taken, basis_values};
 use crate::analysis::best;
 use crate::derived::Estimate;
+use crate::scan::{builtin, scan_str};
 use crate::seed::seed;
 use crate::spec::model::{Direction, SelectionRule};
 use evidence::claim::{Statistic, clipped};
@@ -335,7 +336,7 @@ fn selection(
         let lender = source.complete_units(&outcome.id, &candidates, stratum);
         if lender.is_empty() {
             return Some(Shown::left_out(format!(
-                "Study {} has no unit with a value for every candidate in {}.",
+                "Study {} stores no unit with a value under every candidate's name in {}.",
                 s.loan.from,
                 group_name(stratum)
             )));
@@ -460,6 +461,11 @@ fn margin(
     let Some(from) = study_ref(spec, &reference) else {
         return Some(Shown::left_out("The entry's from names no other study."));
     };
+    if !scan_str(from, builtin()).is_empty() {
+        return Some(Shown::left_out(
+            "The secret scan withholds the entry's from.",
+        ));
+    }
     let study = match finished(ctx, from) {
         Taken::Found(study) => study,
         Taken::Pending(why) | Taken::Refused(why) => return Some(Shown::left_out(why)),
@@ -751,8 +757,8 @@ impl PerGroup {
             .map(|g| format!("{} {}", g.stratum, power_text(&g.power)))
             .collect();
         format!(
-            "Power per stratum, target {:.2} each: {}.",
-            cut(self.target),
+            "Power per stratum, target {} each: {}.",
+            digits(self.target),
             each.join(", ")
         )
     }

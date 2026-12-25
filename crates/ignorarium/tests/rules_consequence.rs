@@ -629,6 +629,11 @@ fn a_control_that_cannot_be_read_as_a_cost_says_why() {
     own["from"] = json!("my-study");
     let why = "The entry's from names no other study.";
     assert_eq!(whole(own, costs(vec![cost("code")])), Some(left_out(why)));
+    // A study id that the secret scan reads as a phone number.
+    let mut phone = control_entry();
+    phone["from"] = json!("438-555-1234");
+    let why = "The secret scan withholds the entry's from.";
+    assert_eq!(whole(phone, costs(vec![cost("code")])), Some(left_out(why)));
 
     let groups = |entry: Value, estimates: Vec<Value>| -> Vec<Shown<Cost>> {
         let all = shares(whole(entry, costs(estimates)));
@@ -777,7 +782,8 @@ fn a_forecast_it_cannot_compute_says_why() {
         "code",
         &[&[[-1.0, NONE], [0.0, NONE], [NONE, -1.0], [NONE, 0.0]] as &[_]; 4],
     )];
-    let reason = "Study pilot has no unit with a value for every candidate in stratum code.";
+    let reason =
+        "Study pilot stores no unit with a value under every candidate's name in stratum code.";
     assert_eq!(
         why(&plan_of(apart, 3, &[40], 0), apart),
         Some(left_out(reason))
