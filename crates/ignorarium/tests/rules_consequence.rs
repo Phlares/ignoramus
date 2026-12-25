@@ -727,6 +727,13 @@ fn a_share_counts_resamples_and_a_tie_goes_to_the_first_listed() {
     };
     // Three simulation errors.
     assert!((a - 0.75).abs() < 0.013, "{a}");
+    // The draws are those of the seed the spec hash and the label give.
+    let mut rng = Rng::from_seed(seed(&[0; 32], "selection-forecast/H1"));
+    let lost = (0..10_000).filter(|_| {
+        let draws = [rng.below(2), rng.below(2)];
+        draws == [1, 1]
+    });
+    assert_eq!(b, lost.count() as f64 / 10_000.0);
     near(a + b, 1.0);
     let want = a * at_mean(&c, "arm-a") + b * at_mean(&c, "arm-b");
     near(passes(f, "best-mean"), want);

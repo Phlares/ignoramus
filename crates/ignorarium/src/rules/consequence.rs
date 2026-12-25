@@ -52,12 +52,18 @@ impl<T> From<Result<T, Error>> for Shown<T> {
     fn from(found: Result<T, Error>) -> Shown<T> {
         match found {
             Ok(x) => Shown::Is(x),
-            Err(e) => Shown::LeftOut { left_out: fault(e) },
+            Err(e) => Shown::left_out(fault(e)),
         }
     }
 }
 
 impl<T> Shown<T> {
+    fn left_out(why: impl Into<String>) -> Shown<T> {
+        Shown::LeftOut {
+            left_out: why.into(),
+        }
+    }
+
     /// The value by `print`, or `not shown (<why>)`.
     fn text(&self, print: impl Fn(&T) -> String) -> String {
         match self {
@@ -303,13 +309,16 @@ fn selection(
     let candidates: Vec<&str> = (s.loan.groups.first()?.lent.iter())
         .map(|l| l.pick.as_deref())
         .collect::<Option<_>>()?;
-    let left_out = |left_out: String| Some(Shown::LeftOut { left_out });
     let Some(source) = &s.loan.source else {
-        return left_out("The claim is not on a mean, so the gate reads no unit values.".into());
+        return Some(Shown::left_out(
+            "The claim is not on a mean, so the gate reads no unit values.",
+        ));
     };
     let outcome = outcome_of(spec, h)?;
     if spec["design"]["selection"]["metric"] != json!(outcome.id) {
-        return left_out("The selection metric is not this hypothesis's outcome.".into());
+        return Some(Shown::left_out(
+            "The selection metric is not this hypothesis's outcome.",
+        ));
     }
     let planned = clusters_of(spec, ctx, "selection", planned_units(spec));
     let mut names: Vec<&str> = vec![];
@@ -319,17 +328,17 @@ fn selection(
         }
     }
     if names.is_empty() {
-        return left_out("The plan has no selection cluster.".into());
+        return Some(Shown::left_out("The plan has no selection cluster."));
     }
     let (mut strata, mut drawn) = (vec![], vec![]);
     for stratum in names {
         let lender = source.complete_units(&outcome.id, &candidates, stratum);
         if lender.is_empty() {
-            return left_out(format!(
+            return Some(Shown::left_out(format!(
                 "Study {} has no unit with a value for every candidate in {}.",
                 s.loan.from,
                 group_name(stratum)
-            ));
+            )));
         }
         let plan: Vec<u32> = (planned.iter())
             .filter(|(s, _)| *s == stratum)
@@ -378,7 +387,7 @@ fn selection(
             rule: rule.into(),
             wins: (won.iter().zip(&candidates))
                 .map(|(n, pick)| Win {
-                    pick: shown(pick).into(),
+                    pick: name(pick),
                     share: share(n),
                 })
                 .collect(),
@@ -447,14 +456,13 @@ fn margin(
     if kind != "data" {
         return None;
     }
-    let left_out = |left_out: String| Some(Shown::LeftOut { left_out });
     let reference = json!({ "from": from });
     let Some(from) = study_ref(spec, &reference) else {
-        return left_out("The entry's from names no other study.".into());
+        return Some(Shown::left_out("The entry's from names no other study."));
     };
     let study = match finished(ctx, from) {
         Taken::Found(study) => study,
-        Taken::Pending(why) | Taken::Refused(why) => return left_out(why),
+        Taken::Pending(why) | Taken::Refused(why) => return Some(Shown::left_out(why)),
     };
     let outcome = outcome_of(spec, h)?;
     let measured: Vec<Estimate> = (study.results.iter().filter_map(Estimate::of))
@@ -492,7 +500,7 @@ fn margin(
         let groups = s.loan.groups.iter().map(|g| GroupShare {
             stratum: name(&g.input.stratum),
             cost: match cost(&g.input.stratum) {
-                Err(left_out) => Shown::LeftOut { left_out },
+                Err(why) => Shown::left_out(why),
                 Ok((pooled, e)) => Shown::Is(Cost {
                     cost: e.mean,
                     clusters: e.clusters,
@@ -563,7 +571,7 @@ fn ranges(s: &Simulation, size: Sizing) -> Option<Ranges> {
 
 fn spread(s: &Simulation, i: usize, g: &LentGroup, size: Sizing) -> Spread {
     let by = |l: &Lent| LentBy {
-        pick: l.pick.as_deref().map(|p| shown(p).to_string()),
+        pick: l.pick.as_deref().map(name),
         pooled: l.pooled,
         clusters: l.clusters,
     };
@@ -592,9 +600,9 @@ fn spread(s: &Simulation, i: usize, g: &LentGroup, size: Sizing) -> Spread {
     }
 }
 
-/// The stratum as output prints it, `""` for the pooled group.
-fn name(stratum: &str) -> String {
-    match stratum {
+/// A stratum or a candidate as output prints it; the pooled group stays `""`.
+fn name(of: &str) -> String {
+    match of {
         "" => String::new(),
         s => shown(s).into(),
     }
@@ -633,7 +641,7 @@ fn at_lender(s: &Simulation, c: usize) -> AtLender {
         s.chance(&units).into()
     };
     AtLender {
-        pick: (s.loan.groups[0].lent[c].pick.as_deref()).map(|p| shown(p).to_string()),
+        pick: s.loan.groups[0].lent[c].pick.as_deref().map(name),
         power: Ends {
             low: chance(|m| m.low),
             at: chance(|m| m.at),
