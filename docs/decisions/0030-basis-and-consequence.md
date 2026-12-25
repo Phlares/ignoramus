@@ -1,6 +1,6 @@
 # 0030 A basis for declared values, and the gate prints their consequence
 
-Date: 2026-11-15. Decided. Built: the basis, and the consequence prints in `check --json` and `review`. Not built: the consequences and the basis in the records and on the card.
+Date: 2026-11-15. Decided. Built: the basis, and the consequence prints in `check --json` and `review`. Not built: the consequences and the basis in the records and on the card, and the share of wins on the study's own selection units.
 
 Amended: 2026-12-23. The basis is built: a spec lists it under `[[basis]]`, `W-BAS-001` warns and `E-BAS-001` refuses an entry that is not well formed. One list of kinds serves every value: `published`, `data`, `argument`, `none`. The kind `none` now means a choice with no reason on file; a written reason with no outside source is `argument`. The counts under Evidence use the first meaning of `none`: a stated judgment with no source.
 
@@ -55,9 +55,9 @@ What failure this prevents: a confirmatory study registered with a printed power
 
 Constants:
 
-- interval level = 0.95, two-sided (`INTERVAL`). Basis: the hand test of 2026-11-15 used it, and a 95% t interval is a common default. Rule for change: a dated amendment. The interval sizes nothing, so a change affects no study.
+- interval level = 0.95, two-sided (`INTERVAL`). Basis: the hand test in #76 used it, and a 95% t interval is a common default. Rule for change: a dated amendment. The interval sizes nothing, so a change affects no study.
 - resamples of a selection forecast = 10,000 (`RESAMPLES`). Basis: a share then has a 95% half-width under 0.01. Rule for change: the same.
-- ranges shown = 1, 0.75, 0.5 and 0.25 of the distance from the margins to the ends of the declared range (`RANGES`). Basis: a choice with no source. The box fixes the four, so an author cannot choose which ranges are shown. Rule for change: the same.
+- ranges shown = 1, 0.75, 0.5 and 0.25 of the distance from the margins to the ends of the declared range (`RANGES`). Basis: a choice with no source. The box fixes the four shares. A range that does not hold `power_at` strictly inside is not shown. Rule for change: the same.
 
 Open:
 
