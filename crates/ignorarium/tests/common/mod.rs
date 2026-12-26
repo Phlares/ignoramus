@@ -923,6 +923,42 @@ impl BoxRecords for Studies {
     }
 }
 
+/// A box whose studies are `studies`, with `plan` as the stored plan of each.
+pub struct Planned {
+    pub studies: Studies,
+    pub plan: Result<Option<Vec<u8>>, String>,
+}
+
+impl BoxRecords for Planned {
+    fn study(&self, id: &str) -> Result<Option<Vec<records::Record>>, String> {
+        self.studies.study(id)
+    }
+
+    fn spec(&self, _: &str) -> Result<Option<Vec<u8>>, String> {
+        self.plan.clone()
+    }
+
+    fn stream_next(&self, log: &str) -> Result<stream::Next, String> {
+        self.studies.stream_next(log)
+    }
+
+    fn stream_closed(&self, log: &str, study: &str, slot: u64) -> Result<bool, String> {
+        self.studies.stream_closed(log, study, slot)
+    }
+
+    fn locked_members(&self) -> Result<Vec<String>, String> {
+        self.studies.locked_members()
+    }
+
+    fn unopened(&self) -> Result<Vec<String>, String> {
+        self.studies.unopened()
+    }
+
+    fn family_of(&self, study: &str) -> Result<Option<ignorarium::family::Found>, String> {
+        self.studies.family_of(study)
+    }
+}
+
 /// `Studies` whose stream of `log` gives `next`; another log cannot be read.
 pub struct Streamed {
     pub studies: Studies,
@@ -1173,6 +1209,203 @@ pub fn clusters(stratum: &str, n: usize) -> String {
             )
         })
         .collect()
+}
+
+/// Per stratum: its name, then per cluster the units, each as [arm-a, arm-b, ..] minus the
+/// reference. NAN: that arm has no row on that unit.
+pub type Arms<'a, const N: usize = 2> = &'a [(&'a str, &'a [&'a [[f64; N]]])];
+
+/// Every cluster mean equal: arm-a -3 in code and 1 in article, arm-b -0.75 in both. In each
+/// arm and stratum: var 2, icc 0, 4 clusters, 8 units, sd of a cluster mean 1.
+pub const EVEN: Arms = &[
+    ("code", &[&[[-4.0, -1.75], [-2.0, 0.25]] as &[_]; 4]),
+    ("article", &[&[[0.0, -1.75], [2.0, 0.25]] as &[_]; 4]),
+];
+
+/// A finished study `pilot` that measured `arms`: its plan, with one hypothesis per arm (`A`,
+/// `B`, ..) over the strata named, and its records, the estimates those `analysis::estimates`
+/// gives.
+pub struct Lender {
+    pub plan: serde_json::Value,
+    pub bodies: Vec<(&'static str, serde_json::Value)>,
+}
+
+impl Lender {
+    pub fn of<const N: usize>(arms: Arms<N>) -> Lender {
+        let mut plan = arms_plan("pilot", N);
+        plan["study"]["mode"] = serde_json::json!("exploratory");
+        let hypotheses = (arm_ids(N).into_iter().zip('A'..)).map(|(arm, id)| {
+            serde_json::json!({
+                "id": id, "statement": "", "rival": "", "outcome": "ppl-ratio",
+                "contrast": { arm: 1.0 }, "strata": strata_of(arms),
+            })
+        });
+        plan["question"]["hypotheses"] = hypotheses.collect();
+        plan["design"]["confirmation"]["conditions"] = serde_json::json!(arm_ids(N));
+        let most = arms.iter().flat_map(|(_, c)| c.iter()).map(|c| c.len());
+        plan["design"]["units_per_cluster"] = serde_json::json!(most.max().unwrap());
+        let paths = (arms.iter()).flat_map(|(s, clusters)| {
+            (clusters.iter().enumerate())
+                .map(move |(i, c)| (format!("texts/p-{s}-{i}.txt"), *s, *c))
+        });
+        let held: Vec<_> = paths.collect();
+        plan["inputs"] = (held.iter())
+            .map(|(p, s, c)| cluster_input(p, "confirmation", s, c.len(), ""))
+            .collect();
+        let exact = |p: &str| ignorarium::canon::sha256_hex(p.as_bytes());
+        let data: Vec<_> = (held.iter())
+            .map(|(p, _, _)| serde_json::json!([exact(p), format!("n-{p}")]))
+            .collect();
+        let mut rows = vec![];
+        for (path, _, units) in &held {
+            for (j, xs) in units.iter().enumerate() {
+                let arms = arm_ids(N).into_iter().zip(*xs).filter(|(_, x)| !x.is_nan());
+                for (condition, x) in [("exact".to_string(), 0.0)].into_iter().chain(arms) {
+                    let row = serde_json::json!({
+                        "stage": "confirmation", "condition": condition,
+                        "unit": format!("{path}#{j}"), "repeat": 0, "exit": "ok",
+                        "values": { "ppl": 10.0 + x }, "data_hashes": data,
+                    });
+                    rows.push(("row", row));
+                }
+            }
+        }
+        let text = toml::to_string(&plan).unwrap();
+        let hash = spec::parse(text.as_bytes()).unwrap().hash;
+        let model = spec::model::Spec::from_value(&plan).unwrap();
+        let clusters = ignorarium::units::clusters(&model, &spec::hash_bytes(&hash).unwrap());
+        let pairs = ignorarium::analysis::paired(&model, &records_for("pilot", &rows));
+        let estimates =
+            ignorarium::analysis::estimates(&model, &Default::default(), &pairs, &clusters, None);
+        let mut bodies = finished(vec![]);
+        bodies.retain(|(kind, _)| !["inputs", "row"].contains(kind));
+        bodies[0].1["spec_hash"] = serde_json::json!(hash);
+        bodies[1].1["estimates"] = serde_json::json!(estimates.len());
+        let inputs: Vec<_> = (held.iter())
+            .map(|(p, _, _)| serde_json::json!([p, exact(p)]))
+            .collect();
+        rows.insert(0, ("inputs", serde_json::json!({ "inputs": inputs })));
+        bodies.splice(1..1, rows);
+        bodies.extend((estimates.iter()).map(|e| ("estimate", serde_json::to_value(e).unwrap())));
+        Lender { plan, bodies }
+    }
+
+    /// The bodies of its estimate records.
+    pub fn estimates(&mut self) -> impl Iterator<Item = &mut serde_json::Value> {
+        (self.bodies.iter_mut())
+            .filter(|(kind, _)| *kind == "estimate")
+            .map(|(_, body)| body)
+    }
+
+    pub fn in_memory(&self) -> Planned {
+        Planned {
+            studies: Studies(vec![("pilot", Ok(records_for("pilot", &self.bodies)))]),
+            plan: Ok(Some(toml::to_string(&self.plan).unwrap().into_bytes())),
+        }
+    }
+
+    /// Writes the plan as the study's `spec.toml`, then calls `plant`.
+    pub fn plant(&self, home: &Home) {
+        let dir = home.study_dir("pilot");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("spec.toml"), toml::to_string(&self.plan).unwrap()).unwrap();
+        plant(home, "pilot", &self.bodies);
+    }
+}
+
+/// A confirmatory plan that borrows from `pilot`: H1 claims `selected` below 0 in each stratum
+/// of `arms` by a mean in [-4, 4], sized at -1, in `dir`. Per stratum `selection` selection
+/// clusters and `reserve` reserve clusters of 2 units; `confirmation[i]` confirmation clusters
+/// of 2 units in stratum i. Candidates arm-a, arm-b, ..; rule best-mean. A `reserve` above 0
+/// adds the re-size and writes the pinned files, as `resize_study` does.
+pub fn borrower<const N: usize>(
+    dir: &Path,
+    arms: Arms<N>,
+    selection: usize,
+    confirmation: &[usize],
+    reserve: usize,
+) -> serde_json::Value {
+    let mut plan = arms_plan("my-study", N);
+    plan["study"]["mode"] = serde_json::json!("confirmatory");
+    plan["study"]["label"] = serde_json::json!("confirmed");
+    plan["question"]["hypotheses"] = serde_json::json!([{
+        "id": "H1", "statement": "", "rival": "", "outcome": "ppl-ratio",
+        "contrast": { "selected": 1.0 }, "strata": strata_of(arms),
+        "claim": { "below": 0.0 }, "statistic": { "mean": [-4.0, 4.0] }, "power_at": -1.0,
+        "estimates": { "from": "pilot" }, "alpha_share": 1.0,
+    }]);
+    plan["design"]["units_per_cluster"] = serde_json::json!(2);
+    plan["design"]["confirmation"]["conditions"] = serde_json::json!(["selected"]);
+    plan["design"]["selection"] = serde_json::json!({
+        "metric": "ppl-ratio", "conditions": arm_ids(N), "rule": "best-mean",
+    });
+    plan["pins"]["deviations"] = serde_json::json!([{
+        "from": "pilot", "reason": "The payload reads a newer tokenizer.",
+        "timing": "before-collection",
+    }]);
+    let mut inputs = vec![plan["inputs"][0].clone()];
+    for ((stratum, _), &first) in arms.iter().zip(confirmation) {
+        for (role, n) in [
+            ("selection", selection),
+            ("confirmation", first),
+            ("reserve", reserve),
+        ] {
+            for i in 0..n {
+                let path = format!("texts/{role}-{stratum}-{i:04}.txt");
+                let mut pin = String::new();
+                if role == "reserve" {
+                    let text = format!("{path}\n");
+                    let file = dir.join(&path);
+                    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                    std::fs::write(&file, &text).unwrap();
+                    pin = ignorarium::canon::sha256_hex(text.as_bytes());
+                }
+                inputs.push(cluster_input(&path, role, stratum, 2, &pin));
+            }
+        }
+    }
+    plan["inputs"] = serde_json::json!(inputs);
+    if reserve > 0 {
+        plan["design"]["resize"] = serde_json::json!({ "rule": "blinded-once" });
+    }
+    plan
+}
+
+/// The template as study `id`, with the arms `arm_ids(n)`, paired with `exact` by difference,
+/// each cluster giving its first units. A row costs 1 s in the estimate.
+fn arms_plan(id: &str, n: usize) -> serde_json::Value {
+    let template = Path::new("../../templates/numeric-ablation.toml");
+    let mut plan = spec::load(template).unwrap().value;
+    plan["study"]["id"] = serde_json::json!(id);
+    plan["outcomes"][0]["paired"] = serde_json::json!("difference");
+    plan["design"]["pick"] = serde_json::json!("first");
+    plan["design"]["row_seconds"] = serde_json::json!(1.0);
+    plan["design"]["conditions"] = (["exact".to_string()].into_iter().chain(arm_ids(n)))
+        .map(|id| serde_json::json!({ "id": id }))
+        .collect();
+    plan
+}
+
+/// `arm-a`, `arm-b`, .., `n` of them.
+fn arm_ids(n: usize) -> Vec<String> {
+    ('a'..).take(n).map(|c| format!("arm-{c}")).collect()
+}
+
+fn strata_of<'a, const N: usize>(arms: Arms<'a, N>) -> Vec<&'a str> {
+    arms.iter().map(|(s, _)| *s).collect()
+}
+
+fn cluster_input(
+    path: &str,
+    role: &str,
+    stratum: &str,
+    units: usize,
+    sha256: &str,
+) -> serde_json::Value {
+    serde_json::json!({
+        "path": path, "sha256": sha256, "role": role, "stratum": stratum, "units": units,
+        "licence": { "spdx": "", "type": "unspecified", "source": "", "creators": [] },
+    })
 }
 
 /// Runs git in `dir` with a fixed identity; returns its trimmed stdout.

@@ -173,22 +173,32 @@ pub fn select(spec: &Spec, rows: &[Record]) -> Result<Selection, String> {
             mean,
         });
     }
-    let better = |a: f64, b: f64| match outcome.direction {
-        Direction::Lower => a < b,
-        Direction::Higher => a > b,
-    };
-    let best = (candidates.iter())
-        .reduce(|best, c| if better(c.mean, best.mean) { c } else { best })
-        .ok_or("the selection stage lists no candidate")?;
+    let means: Vec<f64> = candidates.iter().map(|c| c.mean).collect();
+    let best = best(&means, outcome.direction).ok_or("the selection stage lists no candidate")?;
     Ok(Selection {
         metric: outcome.id.clone(),
         rule: stage.rule,
         direction: outcome.direction,
-        selected: best.id.clone(),
+        selected: candidates[best].id.clone(),
         units: complete.iter().map(|(u, _)| u.to_string()).collect(),
         complete_units: complete.len() as u64,
         incomplete_units: (units.len() - complete.len()) as u64,
         candidates,
+    })
+}
+
+/// The index of the best of `means` in `direction`; the first listed wins a tie.
+pub(crate) fn best(means: &[f64], direction: Direction) -> Option<usize> {
+    let better = |a: f64, b: f64| match direction {
+        Direction::Lower => a < b,
+        Direction::Higher => a > b,
+    };
+    (0..means.len()).reduce(|best, i| {
+        if better(means[i], means[best]) {
+            i
+        } else {
+            best
+        }
     })
 }
 
@@ -287,12 +297,13 @@ pub struct Observed {
 }
 
 /// What `Source::refit` gives: the clusters and units it fitted, as an estimate counts them,
-/// whether the clip moved a unit value, and the fit of the values before (`raw`) and after the
-/// clip, `None` where `estimates` gives none.
+/// the unit values before the clip, whether it moved one, and the fit of the values before
+/// (`raw`) and after the clip, `None` where `estimates` gives none.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Refit {
     pub clusters: u64,
     pub units: u64,
+    pub values: Vec<f64>,
     pub clipped: bool,
     pub raw: Option<Fit>,
     pub fit: Option<Fit>,
@@ -379,22 +390,48 @@ impl Source {
         let h = (self.spec.question.hypotheses.iter())
             .find(|h| h.id == id)
             .ok_or("its plan has no hypothesis its estimate names")?;
-        let mut values = samples(&self.clusters, h, stratum, &self.pairs);
-        let raw = fit(&values);
+        let mut samples = samples(&self.clusters, h, stratum, &self.pairs);
+        let (raw, values) = (fit(&samples), samples.concat());
         let mut clipped = false;
         // Not `clamp`, which panics on a reversed range.
-        for x in values.iter_mut().flatten() {
+        for x in samples.iter_mut().flatten() {
             let inside = x.max(lo).min(hi);
             clipped |= inside != *x;
             *x = inside;
         }
         Ok(Refit {
-            clusters: values.len() as u64,
-            units: values.iter().map(Vec::len).sum::<usize>() as u64,
+            clusters: samples.len() as u64,
+            units: values.len() as u64,
+            values,
             clipped,
             raw,
-            fit: fit(&values),
+            fit: fit(&samples),
         })
+    }
+
+    /// Per confirmation or reserve cluster in `stratum` (all for `""`), the paired values of
+    /// `outcome` of each unit that has one for every one of `conditions`, in their order. A
+    /// cluster with no such unit is left out.
+    pub fn complete_units(
+        &self,
+        outcome: &str,
+        conditions: &[&str],
+        stratum: &str,
+    ) -> Vec<Vec<Vec<f64>>> {
+        (self.clusters.iter())
+            .filter(|c| c.role != Role::Selection)
+            .filter(|c| stratum.is_empty() || c.stratum == stratum)
+            .map(|c| -> Vec<Vec<f64>> {
+                let units = c.picked.iter().map(|&i| units::key(&c.path, i));
+                let values = |unit: String| {
+                    (conditions.iter())
+                        .map(|cond| self.pairs.get(&unit, cond, outcome))
+                        .collect()
+                };
+                units.filter_map(values).collect()
+            })
+            .filter(|units| !units.is_empty())
+            .collect()
     }
 }
 

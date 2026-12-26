@@ -20,6 +20,16 @@ pub fn valid(output: &str, v: &Value) {
 
 /// Check `v` against `docs/schemas/<output>.v<n>.schema.json`, read closed.
 pub fn valid_as(output: &str, n: u64, v: &Value) {
+    let errors = errors_of(output, n, v);
+    assert!(
+        errors.is_empty(),
+        "schema {output} v{n}:\n{}\n{v}",
+        errors.join("\n")
+    );
+}
+
+/// What the file finds wrong in `v`.
+pub fn errors_of(output: &str, n: u64, v: &Value) -> Vec<String> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../docs/schemas")
         .join(format!("{output}.v{n}.schema.json"));
@@ -28,15 +38,10 @@ pub fn valid_as(output: &str, n: u64, v: &Value) {
     let file: Value = serde_json::from_str(&text).unwrap();
     let validator = jsonschema::draft202012::new(&closed(file))
         .unwrap_or_else(|e| panic!("{} is not a schema: {e}", path.display()));
-    let errors: Vec<String> = validator
+    validator
         .iter_errors(v)
         .map(|e| format!("{} at {}", e, e.instance_path()))
-        .collect();
-    assert!(
-        errors.is_empty(),
-        "schema {output} v{n}:\n{}\n{v}",
-        errors.join("\n")
-    );
+        .collect()
 }
 
 /// The files leave objects open, so a new key keeps the number. The test closes each object
