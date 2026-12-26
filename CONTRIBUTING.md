@@ -40,7 +40,7 @@ comment. Every comment emails everyone on the issue.
    ```
    When the checks have run, the last line is the result line. It starts
    with `gate: PASS` or `gate: FAIL`. Paste that line into the pull request.
-   On a pull request, CI also runs the job `mutants` in four shards. It is not
+   On a pull request, CI also runs the job `mutants` in 16 shards. It is not
    in that list, and a failed shard does not block a merge: see
    `docs/decisions/0038-mutation-job-on-changed-lines.md`.
 5. Fill in the pull request template. Pull requests are not the place to
