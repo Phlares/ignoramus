@@ -528,3 +528,59 @@ fn both_tail_refused() {
     let refused = tightest(&UNIT_RANGE, Tail::Both, &[&[0.0]], 2.0, empty);
     assert_eq!(refused, Err(Error::Parameter("tail")));
 }
+
+/// A grid needs finite ends and a finite step above 0. Without the refusal, each row here still
+/// returns: the scan meets a margin outside what the test accepts, or the grid holds no margin.
+#[test]
+fn a_grid_without_finite_ends_and_a_positive_step_is_refused() {
+    let good = Grid {
+        from: -1.0,
+        to: 1.0,
+        step: 0.25,
+    };
+    let scan = |grid| tightest(&UNIT_RANGE, Tail::Lower, &[&[0.0]], 1.5, grid);
+    assert_eq!(scan(good).map(|found| found.margin), Ok(None));
+    let (nan, inf) = (f64::NAN, f64::INFINITY);
+    for (from, to, step) in [
+        (-1.0, 1.0, 0.0),
+        (-1.0, 1.0, -0.25),
+        (-1.0, 1.0, nan),
+        (-1.0, 1.0, inf),
+        (-1.0, inf, 0.25),
+        (-1.0, nan, 0.25),
+        (nan, 1.0, 0.25),
+        (-inf, 1.0, 0.25),
+    ] {
+        let bad = Grid { from, to, step };
+        assert_eq!(scan(bad), Err(Error::Parameter("grid")), "{bad:?}");
+    }
+}
+
+/// The scan goes from `from` towards `to`, so `to < from` walks down, here across 0.
+#[test]
+fn a_descending_grid_crosses_zero() {
+    // At margin -0.25 each 0 scores 0.25 / 1.25 = 0.2, and the bets 0, 0.2/1.04, 0.4/1.08 and
+    // 0.6/1.12 give an e-value of 1.235. No margin from 0 up pays anything.
+    // -0.5 passes too, so the answer shows the order.
+    let grid = Grid {
+        from: 0.75,
+        to: -0.75,
+        step: 0.25,
+    };
+    let found = tightest(&UNIT_RANGE, Tail::Upper, &[&[0.0][..]; 4], 1.2, grid).unwrap();
+    assert_eq!(found.margin, Some(-0.25));
+}
+
+#[test]
+fn a_margin_passes_on_the_last_value_not_the_highest() {
+    // At margin 0.5 the scores -1, -1, 1 and the bets 0, 1/2, 2/3 give 1, 1.5, then 0.5.
+    let stat = Statistic::Mean { lo: 0.0, hi: 1.0 };
+    let samples = [&[0.0][..], &[0.0], &[1.0]];
+    let grid = Grid {
+        from: 0.0,
+        to: 1.0,
+        step: 0.5,
+    };
+    let found = tightest(&stat, Tail::Lower, &samples, 1.25, grid).unwrap();
+    assert_eq!(found.margin, None);
+}
