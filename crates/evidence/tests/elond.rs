@@ -57,6 +57,8 @@ fn open_slots_use_discoveries_closed_so_far() {
     let c = s.open();
     assert_eq!(b.level(), 1.0 / 64.0);
     assert_eq!(c.level(), 1.0 / 32.0);
+    // b keeps the level it opened with, 1/64, so it needs 64; 32 is not enough.
+    assert_eq!(s.close(b, 32.0), Ok(false));
 }
 
 #[test]

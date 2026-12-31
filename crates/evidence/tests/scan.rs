@@ -231,3 +231,12 @@ fn rejects_bad_inputs() {
     assert_eq!(sign_flip(&[vec![f64::INFINITY]], t, 10, &mut r), nf);
     assert_eq!(sign_flip(&[vec![1.0, f64::NEG_INFINITY]], t, 0, &mut r), nf);
 }
+
+#[test]
+fn the_row_maximum_may_be_negative() {
+    // Row maxima -4 and -2. Local: -3 is reached once, -5 never. Global: -3 once, -5 twice.
+    let null = [vec![-4.0, -6.0], vec![-2.0, -7.0]];
+    let got = from_null(&[-3.0, -5.0], &null).unwrap();
+    assert_eq!(got.local, [2.0 / 3.0, 1.0 / 3.0]);
+    assert_eq!(got.global, [2.0 / 3.0, 1.0]);
+}
