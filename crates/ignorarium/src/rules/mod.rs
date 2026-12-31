@@ -6,8 +6,14 @@ use serde::Deserialize;
 use std::path::Path;
 use std::sync::OnceLock;
 
+mod consequence;
 mod generic;
 mod named;
+pub use consequence::{
+    AtLender, Consequence, Cost, Ends, Forecast, ForecastStratum, GroupPower, GroupShare, INTERVAL,
+    LenderMean, LentBy, MarginShare, PerGroup, RANGES, RESAMPLES, RangeGroup, RangeRow, Ranges,
+    RuleForecast, Shown, Size, Spread, SpreadSizes, Win,
+};
 pub use generic::{check_generic, safe_key};
 pub use named::{
     BasisEntry, BasisValue, Borrowed, CAP, CURVE, CheckCtx, Curve, CurvePoint, Gates, Lookup,

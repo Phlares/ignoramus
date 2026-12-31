@@ -20,7 +20,9 @@
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["hypothesis", "power", "target", "clusters", "needed", "curve"],
+            "required": [
+              "hypothesis", "power", "target", "clusters", "needed", "curve", "consequence"
+            ],
             "properties": {
               "hypothesis": { "type": "string" },
               "power": { "type": "number" },
@@ -32,8 +34,7 @@
               "needed": {
                 "oneOf": [
                   { "type": "null" },
-                  { "$ref": "#/$defs/count" },
-                  { "type": "string", "pattern": "^>[0-9]+$" }
+                  { "$ref": "#/$defs/size" }
                 ]
               },
               "curve": {
@@ -57,7 +58,8 @@
                     }
                   }
                 }
-              }
+              },
+              "consequence": { "$ref": "#/$defs/consequence" }
             }
           }
         },
@@ -124,7 +126,9 @@
                         "properties": {
                           "kind": { "type": "string" },
                           "source": { "type": "string" },
-                          "date": { "type": "string" }
+                          "date": { "type": "string" },
+                          "from": { "type": "string" },
+                          "hypothesis": { "type": "string" }
                         }
                       }
                     ]
@@ -221,6 +225,273 @@
       }
     },
     "count": { "type": "integer", "minimum": 0 },
+    "leftOut": {
+      "type": "object",
+      "required": ["left_out"],
+      "properties": { "left_out": { "type": "string" } }
+    },
+    "size": {
+      "oneOf": [
+        { "$ref": "#/$defs/count" },
+        { "type": "string", "pattern": "^>[0-9]+$" }
+      ]
+    },
+    "sizeShown": {
+      "oneOf": [
+        { "$ref": "#/$defs/size" },
+        { "$ref": "#/$defs/leftOut" }
+      ]
+    },
+    "lentBy": {
+      "type": "object",
+      "required": ["pick", "pooled", "clusters"],
+      "properties": {
+        "pick": { "type": ["string", "null"] },
+        "pooled": { "type": "boolean" },
+        "clusters": { "$ref": "#/$defs/count" }
+      }
+    },
+    "powerShown": {
+      "oneOf": [
+        { "type": "number" },
+        { "$ref": "#/$defs/leftOut" }
+      ]
+    },
+    "ends": {
+      "type": "object",
+      "required": ["low", "at", "high"],
+      "properties": {
+        "low": { "type": "number" },
+        "at": { "type": "number" },
+        "high": { "type": "number" }
+      }
+    },
+    "consequence": {
+      "type": "object",
+      "required": [
+        "per_group", "at_lender", "range", "spread", "margin", "selection"
+      ],
+      "properties": {
+        "per_group": {
+          "type": "object",
+          "required": ["target", "groups"],
+          "properties": {
+            "target": { "type": "number" },
+            "groups": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["stratum", "power"],
+                "properties": {
+                  "stratum": { "type": "string" },
+                  "power": { "$ref": "#/$defs/powerShown" }
+                }
+              }
+            }
+          }
+        },
+        "at_lender": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["pick", "groups", "power"],
+            "properties": {
+              "pick": { "type": ["string", "null"] },
+              "groups": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["stratum", "pooled", "clusters", "mean"],
+                  "properties": {
+                    "stratum": { "type": "string" },
+                    "pooled": { "type": "boolean" },
+                    "clusters": { "$ref": "#/$defs/count" },
+                    "mean": { "$ref": "#/$defs/ends" }
+                  }
+                }
+              },
+              "power": {
+                "type": "object",
+                "required": ["low", "at", "high"],
+                "properties": {
+                  "low": { "$ref": "#/$defs/powerShown" },
+                  "at": { "$ref": "#/$defs/powerShown" },
+                  "high": { "$ref": "#/$defs/powerShown" }
+                }
+              }
+            }
+          }
+        },
+        "selection": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/leftOut" },
+            {
+              "type": "object",
+              "required": ["resamples", "strata", "rules"],
+              "properties": {
+                "resamples": { "$ref": "#/$defs/count" },
+                "strata": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "stratum", "lender_clusters", "lender_units_per_cluster", "plan_clusters",
+                      "plan_units_per_cluster"
+                    ],
+                    "properties": {
+                      "stratum": { "type": "string" },
+                      "lender_clusters": { "$ref": "#/$defs/count" },
+                      "lender_units_per_cluster": { "type": "number" },
+                      "plan_clusters": { "$ref": "#/$defs/count" },
+                      "plan_units_per_cluster": { "type": "number" }
+                    }
+                  }
+                },
+                "rules": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["rule", "wins", "passes"],
+                    "properties": {
+                      "rule": { "type": "string" },
+                      "wins": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": ["pick", "share"],
+                          "properties": {
+                            "pick": { "type": "string" },
+                            "share": { "type": "number" }
+                          }
+                        }
+                      },
+                      "passes": { "$ref": "#/$defs/powerShown" }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "margin": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/leftOut" },
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["margin", "groups"],
+                "properties": {
+                  "margin": { "type": "number" },
+                  "groups": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": ["stratum", "cost"],
+                      "properties": {
+                        "stratum": { "type": "string" },
+                        "cost": {
+                          "oneOf": [
+                            { "$ref": "#/$defs/leftOut" },
+                            {
+                              "type": "object",
+                              "required": ["cost", "clusters", "pooled", "share"],
+                              "properties": {
+                                "cost": { "type": "number" },
+                                "clusters": { "$ref": "#/$defs/count" },
+                                "pooled": { "type": "boolean" },
+                                "share": { "type": "number" }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "range": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["least_margin", "greatest_margin", "rows"],
+              "properties": {
+                "least_margin": { "type": "number" },
+                "greatest_margin": { "type": "number" },
+                "rows": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["fraction", "lo", "hi", "above", "below", "groups"],
+                    "properties": {
+                      "fraction": { "type": "number" },
+                      "lo": { "type": "number" },
+                      "hi": { "type": "number" },
+                      "above": { "type": "number" },
+                      "below": { "type": "number" },
+                      "groups": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": ["stratum", "size", "under", "over", "values"],
+                          "properties": {
+                            "stratum": { "type": "string" },
+                            "size": { "$ref": "#/$defs/sizeShown" },
+                            "under": { "$ref": "#/$defs/count" },
+                            "over": { "$ref": "#/$defs/count" },
+                            "values": { "$ref": "#/$defs/count" }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "spread": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["stratum", "sd", "icc", "sizes"],
+            "properties": {
+              "stratum": { "type": "string" },
+              "sd": { "$ref": "#/$defs/lentBy" },
+              "icc": { "$ref": "#/$defs/lentBy" },
+              "sizes": {
+                "oneOf": [
+                  { "type": "null" },
+                  {
+                    "type": "object",
+                    "required": ["icc", "cluster_sd", "clusters"],
+                    "properties": {
+                      "icc": { "$ref": "#/$defs/ends" },
+                      "cluster_sd": { "$ref": "#/$defs/ends" },
+                      "clusters": {
+                        "type": "object",
+                        "required": ["low", "at", "high"],
+                        "properties": {
+                          "low": { "$ref": "#/$defs/sizeShown" },
+                          "at": { "$ref": "#/$defs/sizeShown" },
+                          "high": { "$ref": "#/$defs/sizeShown" }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "diagnostics": {
       "type": "array",
       "items": {

@@ -61,10 +61,12 @@ fn with_box(dir: &Path, b: common::Studies) -> CheckCtx {
     }
 }
 
-/// `d` without W-BAS-001: the tests of this file are about the other rules, and its plans
-/// state no basis.
+/// `d` without W-BAS-001 and W-SEL-001: the tests of this file are about the other rules. Its
+/// plans state no basis, and some select over the strata they claim.
 fn quiet(d: Vec<Diagnostic>) -> Vec<Diagnostic> {
-    d.into_iter().filter(|x| x.code != "W-BAS-001").collect()
+    (d.into_iter())
+        .filter(|x| !["W-BAS-001", "W-SEL-001"].contains(&x.code.as_str()))
+        .collect()
 }
 
 fn named(spec: &Value, dir: &Path) -> Vec<Diagnostic> {
@@ -1859,42 +1861,6 @@ fn the_pair_is_chosen_again_in_each_stratum() {
 
 // ---- the source's unit values, clipped to the declared range ----
 
-/// A box whose studies are `studies`, with `plan` as the stored plan of each.
-struct Planned {
-    studies: common::Studies,
-    plan: Result<Option<Vec<u8>>, String>,
-}
-
-impl BoxRecords for Planned {
-    fn study(&self, id: &str) -> Result<Option<Vec<records::Record>>, String> {
-        self.studies.study(id)
-    }
-
-    fn spec(&self, _: &str) -> Result<Option<Vec<u8>>, String> {
-        self.plan.clone()
-    }
-
-    fn stream_next(&self, log: &str) -> Result<Next, String> {
-        self.studies.stream_next(log)
-    }
-
-    fn stream_closed(&self, log: &str, study: &str, slot: u64) -> Result<bool, String> {
-        self.studies.stream_closed(log, study, slot)
-    }
-
-    fn locked_members(&self) -> Result<Vec<String>, String> {
-        self.studies.locked_members()
-    }
-
-    fn unopened(&self) -> Result<Vec<String>, String> {
-        self.studies.unopened()
-    }
-
-    fn family_of(&self, study: &str) -> Result<Option<ignorarium::family::Found>, String> {
-        self.studies.family_of(study)
-    }
-}
-
 /// The plan of a measured `pilot`: the template, with H1 on `arm-a` in stratum fiction by
 /// `statistic`, `arm-a` paired with `exact` by difference, and `clusters` confirmation inputs
 /// `texts/p<i>.txt` in stratum fiction, each giving its first 2 units.
@@ -1969,16 +1935,16 @@ fn measured(plan: &Value, xs: &[[f64; 2]], estimate: Value) -> Vec<(&'static str
 }
 
 /// A box that holds `bodies` as `pilot`'s records and `plan` as its stored plan.
-fn planned(bodies: &[(&str, Value)], plan: Result<Option<Vec<u8>>, String>) -> Planned {
+fn planned(bodies: &[(&str, Value)], plan: Result<Option<Vec<u8>>, String>) -> common::Planned {
     let records = common::records_for("pilot", bodies);
-    Planned {
+    common::Planned {
         studies: common::Studies(vec![("pilot", Ok(records))]),
         plan,
     }
 }
 
 /// `pilot` measured as `xs` under `plan`, holding `estimate`.
-fn measured_box(plan: &Value, xs: &[[f64; 2]], estimate: Value) -> Planned {
+fn measured_box(plan: &Value, xs: &[[f64; 2]], estimate: Value) -> common::Planned {
     planned(&measured(plan, xs, estimate), Ok(Some(text_of(plan))))
 }
 
@@ -2013,7 +1979,7 @@ fn arm_a_in_fiction((var, icc): (f64, f64)) -> Value {
 }
 
 /// What the gate reads for `unstaged(extra)`, from box `b`.
-fn borrowed_from(extra: Vec<Edit>, b: Planned) -> Lookup {
+fn borrowed_from(extra: Vec<Edit>, b: common::Planned) -> Lookup {
     let dir = study_dir();
     let ctx = CheckCtx {
         records: Box::new(b),
@@ -2023,7 +1989,7 @@ fn borrowed_from(extra: Vec<Edit>, b: Planned) -> Lookup {
 }
 
 /// The one pair `borrowed_from` finds.
-fn pair_from(extra: Vec<Edit>, b: Planned) -> (f64, f64) {
+fn pair_from(extra: Vec<Edit>, b: common::Planned) -> (f64, f64) {
     match borrowed_from(extra, b) {
         Lookup::Found(got) if got.len() == 1 => {
             assert!(!got[0].pooled);
@@ -2188,7 +2154,7 @@ fn an_unreadable_source_spec_is_missing() {
     let stored = arm_a_in_fiction(fit_of(&plan, &OUTLIER));
     let bodies = measured(&plan, &OUTLIER, stored.clone());
     let text = Ok(Some(text_of(&plan)));
-    let missing = |b: Planned, why: &str| {
+    let missing = |b: common::Planned, why: &str| {
         assert_eq!(
             borrowed_from(vec![], b),
             Lookup::Missing(format!(
@@ -2855,6 +2821,7 @@ fn the_named_rules_are_the_expected_set_and_rows_cover_the_pure_ones() {
         "E-UNT-001",
         "E-UNT-002",
         "E-SEL-001",
+        "W-SEL-001",
         "E-TYP-001",
         "E-HYP-001",
         "E-HYP-002",
@@ -2879,7 +2846,8 @@ fn the_named_rules_are_the_expected_set_and_rows_cover_the_pure_ones() {
     // the stream and the box records, E-FAM-006 the box records and the plan log, and
     // W-FAM-002 the follow-on specs, and E-CNF-007 the box records and the store:
     // tests/family.rs. E-RPL-001 to E-RPL-003 have their own tests at the end of this file.
-    // The basis rules have theirs in tests/rules_basis.rs.
+    // The basis rules have theirs in tests/rules_basis.rs, W-SEL-001 in
+    // tests/rules_consequence.rs.
     let in_rows: BTreeSet<String> = faults()
         .iter()
         .flat_map(|r| r.want.iter().map(|w| w.0.to_string()))
@@ -2890,6 +2858,7 @@ fn the_named_rules_are_the_expected_set_and_rows_cover_the_pure_ones() {
             !matches!(
                 c.as_str(),
                 "W-BAS-001"
+                    | "W-SEL-001"
                     | "E-BAS-001"
                     | "E-CNF-005"
                     | "E-CNF-007"

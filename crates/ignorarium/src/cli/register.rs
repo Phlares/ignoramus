@@ -161,9 +161,7 @@ pub fn run_as(
     if !is_tty {
         return Err(refusal("E-REG-001", ""));
     }
-    let ctx = Ctx {
-        home: Ok(home.clone()),
-    };
+    let ctx = Ctx::at(home.clone());
     // `assess` reads the plan log and finishes before `append` below takes its lock.
     let a = check::assess(&ctx, spec_path)?;
     let say = |e| io("cannot write output", e);

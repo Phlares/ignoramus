@@ -1,8 +1,9 @@
 use ignorarium::backend::level0::Level0;
-use ignorarium::cli::register;
+use ignorarium::cli::{Ctx, check, register};
 use ignorarium::derived::{Register, Resize, ResizeStratum, Verdict};
 use ignorarium::home::Home;
 use ignorarium::planlog::store::PlanLog;
+use ignorarium::rules::{self, Shown};
 use ignorarium::runner::{RunStatus, prepare_with, run};
 use ignorarium::{keys, prior, records, spec};
 use std::collections::BTreeMap;
@@ -61,9 +62,9 @@ impl Litmus {
 }
 
 /// Generate the litmus of `seed` with `--environment environment` in a new box home, then
-/// register and run its pilot and its study at level 0. `Err` holds what registration printed
-/// when it refused a plan.
-fn litmus_run(seed: &str, environment: &str) -> Result<Litmus, String> {
+/// register and run its pilot at level 0. Gives the folder that holds both, the study folder
+/// and the home. `Err` holds what registration printed when it refused the plan.
+fn piloted(seed: &str, environment: &str) -> Result<(TempDir, PathBuf, Home), String> {
     let tmp = tempfile::tempdir().unwrap();
     let study = tmp.path().join("study");
     let made = (litmus().args(["gen", "--seed", seed, "--environment", environment]))
@@ -73,8 +74,15 @@ fn litmus_run(seed: &str, environment: &str) -> Result<Litmus, String> {
         .unwrap();
     assert!(made.status.success(), "{made:?}");
     let home = Home::open_at(&tmp.path().join("home")).unwrap();
-    let (pilot, id) = (format!("litmus-pilot-{seed}"), format!("litmus-{seed}"));
+    let pilot = format!("litmus-pilot-{seed}");
     register_and_run(&home, &study, &study.join("spec/pilot.toml"), &pilot)?;
+    Ok((tmp, study, home))
+}
+
+/// `piloted`, then the study registered and run the same way.
+fn litmus_run(seed: &str, environment: &str) -> Result<Litmus, String> {
+    let (tmp, study, home) = piloted(seed, environment)?;
+    let id = format!("litmus-{seed}");
     register_and_run(&home, &study, &study.join("spec/litmus.toml"), &id)?;
 
     let verdicts = (records_of(&home, &id, "verdict").iter())
@@ -161,6 +169,49 @@ fn litmus_tells_true_from_false() {
 
 /// A level 0 run records environment `host`, which no pin matches, so the study registers only
 /// through its deviation from the pilot. The pinned image need not exist at level 0.
+#[test]
+fn the_pass_chance_at_the_pilots_estimate_reads_as_planted() {
+    // Per arm, low end, estimate, high end: the pilot's mean, and the plan's chance to pass when
+    // that is the truth. The numbers are from a replica of the gate with another generator, at
+    // 2,000 replicates.
+    let want = [
+        ("good", [-0.6733, -0.5918, -0.5104], [0.987, 1.0, 1.0]),
+        ("bad", [0.1725, 0.2470, 0.3215], [0.0, 0.0, 0.0]),
+        ("edge", [-0.0885, -0.0225, 0.0434], [0.0, 0.0, 0.0]),
+    ];
+    // The study is not registered yet, so the stream gives the level it would register at.
+    let (_tmp, study, home) = piloted("e2e", "").unwrap_or_else(|why| panic!("refused: {why}"));
+    let a = check::assess(&Ctx::at(home), &study.join("spec/litmus.toml"));
+    let a = a.unwrap_or_else(|e| panic!("{}", e.msg));
+    let powers = rules::powers(&a.value, &a.ctx);
+    let ids: Vec<&str> = powers
+        .iter()
+        .map(|(p, _, _)| p.hypothesis.as_str())
+        .collect();
+    assert_eq!(ids, want.map(|(arm, _, _)| arm));
+    let near = |a: f64, b: f64, by: f64| (a - b).abs() <= by;
+    for ((arm, means, chances), (_, _, c)) in want.into_iter().zip(&powers) {
+        let [at] = &c.at_lender[..] else {
+            panic!("{arm}: {c:?}")
+        };
+        let m = &at.groups[0].mean;
+        for (got, want) in [m.low, m.at, m.high].into_iter().zip(means) {
+            assert!(near(got, want, 0.0002), "{arm}: mean {got}, not {want}");
+        }
+        for (got, want) in [&at.power.low, &at.power.at, &at.power.high]
+            .into_iter()
+            .zip(chances)
+        {
+            let Shown::Is(got) = got else {
+                panic!("{arm}: {got:?}")
+            };
+            // Three simulation errors of the two runs at 0.987.
+            assert!(near(*got, want, 0.01), "{arm}: chance {got}, not {want}");
+        }
+        println!("{arm}: {:?} {:?}", at.groups[0].mean, at.power);
+    }
+}
+
 #[test]
 fn pinned_environment_runs_at_level_0() {
     let r = litmus_run("e2e", &"ab".repeat(32)).unwrap_or_else(|why| panic!("refused: {why}"));

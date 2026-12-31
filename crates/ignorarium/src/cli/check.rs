@@ -655,7 +655,7 @@ fn render_json(a: &Assessed) -> Result<String, CliError> {
         })
     });
     let power: Vec<Value> = (rules::powers(&a.value, &a.ctx).into_iter())
-        .map(|(p, curve)| {
+        .map(|(p, curve, consequence)| {
             let clusters: serde_json::Map<String, Value> = (p.clusters.into_iter())
                 .map(|(stratum, n)| (stratum, json!(n)))
                 .collect();
@@ -663,8 +663,7 @@ fn render_json(a: &Assessed) -> Result<String, CliError> {
             // counts no clusters; else a count, or `">{CAP}"` beyond the cap.
             let needed = match (p.power >= p.target || p.resized, p.needed) {
                 (true, _) => Value::Null,
-                (false, Some(n)) => json!(n),
-                (false, None) => json!(format!(">{}", rules::CAP)),
+                (false, needed) => json!(rules::Size::of(needed)),
             };
             json!({
                 "hypothesis": p.hypothesis,
@@ -673,6 +672,7 @@ fn render_json(a: &Assessed) -> Result<String, CliError> {
                 "clusters": clusters,
                 "needed": needed,
                 "curve": curve,
+                "consequence": consequence,
             })
         })
         .collect();

@@ -2,6 +2,7 @@
 //! `when` gates it like a generic rule. Each check gets the row's target pattern,
 //! selects its nodes with it, and reports only at those nodes. A check skips what
 //! is missing or mistyped: the generic rules report that.
+use super::consequence::{self, Consequence};
 use super::generic::{applies, diagnostic, join, join_key, plain_key, safe_key, select};
 use super::{BoxRecords, Check, NoRecords, REPLICATES, Rule, has_format, is_study_id};
 use crate::analysis::Source;
@@ -16,16 +17,19 @@ use crate::inputs::{self, Found, input_path};
 use crate::payload::{self, PayloadError};
 use crate::power::{required_clusters, z};
 use crate::prior::{PriorUse, Seen, same_data};
-use crate::records;
+use crate::records::{self, Record};
 use crate::schedule::{self, ROW_CAP};
 use crate::seed::seed;
-use crate::spec::model::{Claim, Outcome, Replicates, SELECTED, Scalar, Spec, StatisticSpec};
+use crate::spec::model::{
+    Claim, Outcome, Replicates, SELECTED, Scalar, SelectionRule, Spec, StatisticSpec,
+};
 use crate::store::{Store, is_digest};
 use crate::stream::{self, LogName};
 use evidence::claim::{Bound, Statistic};
 pub use evidence::power::CAP;
 use evidence::power::{
-    Plan, Staged, StagedStratum, Stratum, WORK, clusters_needed, mean_sd, simulate, staged,
+    Plan, Staged, StagedStratum, Stratum, Tables, WORK, clusters_needed, mean_sd, resize_count,
+    simulate, staged_on, tables,
 };
 use evidence::rng::Rng;
 use evidence::{Error, Tail};
@@ -34,6 +38,7 @@ use serde_json::{Value, json};
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 pub struct CheckCtx {
     /// The study root. Every file the checks read lives under this folder.
@@ -131,6 +136,7 @@ const NAMED: &[(&str, NamedFn)] = &[
     ("units-declared", units_declared),
     ("row-cap", row_cap),
     ("selection-stage", selection_stage),
+    ("selection-pooled", selection_pooled),
     ("reserve-declared", reserve_declared),
     ("reserve-pinned", reserve_pinned),
     ("reserve-strata", reserve_strata),
@@ -1023,7 +1029,7 @@ impl Power {
 
 /// `power` cut to two decimals, so a power just short of the target never prints as the
 /// target; the 1e-9 absorbs the rounding of k / REPS.
-fn cut(power: f64) -> f64 {
+pub(super) fn cut(power: f64) -> f64 {
     (power * 100.0 + 1e-9).floor() / 100.0
 }
 
@@ -1079,7 +1085,7 @@ fn shown_id(id: &str) -> &str {
 }
 
 /// A group as a sentence names it after "in": the stratum, or `the pooled group`.
-fn in_group(stratum: &str) -> &str {
+pub(super) fn in_group(stratum: &str) -> &str {
     if stratum.is_empty() {
         "the pooled group"
     } else {
@@ -1088,7 +1094,7 @@ fn in_group(stratum: &str) -> &str {
 }
 
 /// `x` with two decimals when they show it exactly, else in full: 0.8 is `0.80`, 0.999 `0.999`.
-fn decimals(x: f64) -> String {
+pub(super) fn decimals(x: f64) -> String {
     let two = format!("{x:.2}");
     if two.parse::<f64>() == Ok(x) {
         two
@@ -1105,11 +1111,11 @@ pub fn power(spec: &Value, ctx: &CheckCtx) -> Vec<Power> {
 }
 
 /// The power of each confirmatory hypothesis the gate simulates, in order, with its power
-/// curves: one per margin. A curve whose plan the simulation refuses at some point is left
-/// out.
-pub fn powers(spec: &Value, ctx: &CheckCtx) -> Vec<(Power, Vec<Curve>)> {
+/// curves, one per margin, and its consequence. A curve whose plan the simulation refuses at
+/// some point is left out.
+pub fn powers(spec: &Value, ctx: &CheckCtx) -> Vec<(Power, Vec<Curve>, Consequence)> {
     (simulated(spec, ctx).into_iter())
-        .map(|(_, p, s)| (p, s.curves()))
+        .map(|(h, p, s)| (p, s.curves(), consequence::of(spec, h.1, ctx, &s)))
         .collect()
 }
 
@@ -1117,7 +1123,7 @@ pub fn powers(spec: &Value, ctx: &CheckCtx) -> Vec<(Power, Vec<Curve>)> {
 /// `register` records of a confirmatory plan.
 pub fn predictions(spec: &Value, ctx: &CheckCtx) -> Vec<GatePrediction> {
     (simulated(spec, ctx).into_iter())
-        .map(|(hypothesis, p, s)| {
+        .map(|((hypothesis, _), p, s)| {
             let (bounds, level) = s.shape();
             GatePrediction {
                 hypothesis,
@@ -1138,8 +1144,9 @@ pub fn predictions(spec: &Value, ctx: &CheckCtx) -> Vec<GatePrediction> {
         .collect()
 }
 
-/// Each confirmatory hypothesis the gate simulates, in order: its path, power and inputs.
-fn simulated(spec: &Value, ctx: &CheckCtx) -> Vec<(String, Power, Simulation)> {
+/// Each confirmatory hypothesis the gate simulates, in order, at its path, with its power and
+/// inputs.
+fn simulated<'a>(spec: &'a Value, ctx: &CheckCtx) -> Vec<((String, &'a Value), Power, Simulation)> {
     let Ok(Some(design)) = gate_design(spec, ctx) else {
         return vec![];
     };
@@ -1151,7 +1158,7 @@ fn simulated(spec: &Value, ctx: &CheckCtx) -> Vec<(String, Power, Simulation)> {
         .filter(|(_, h)| has_claim(h))
         .filter_map(
             |(path, h)| match ctx.gates.of(spec, &path, || gate(spec, ctx, h, design))? {
-                Gate::Simulated(p, s) => Some((path, p, *s)),
+                Gate::Simulated(p, s) => Some(((path, h), p, *s)),
                 _ => None,
             },
         )
@@ -1247,53 +1254,126 @@ enum Gate {
     Fault(String),
 }
 
-/// The plan the gate simulated, with or without a re-size.
+/// The plan the gate simulated, with or without a re-size; a re-size with its tables, which
+/// serve the plan at every truth.
 #[derive(Clone)]
 enum Model {
     Fixed(Plan),
-    Staged(Staged),
+    Staged(Staged, Tables),
 }
 
 /// What the gate simulated with: the plan, whose level is the stream's x `alpha_share`, the
-/// seed of its replicates, `alpha_share`, `power_at`, and the groups as the plan holds them.
+/// seed of its replicates, `alpha_share`, `power_at`, `design.power`, the groups as the plan
+/// holds them, and what they borrowed, in the same order.
 #[derive(Clone)]
-struct Simulation {
+pub(super) struct Simulation {
     model: Model,
     seed: [u8; 32],
-    share: f64,
-    at: f64,
-    groups: Vec<PredictedGroup>,
+    pub(super) share: f64,
+    pub(super) at: f64,
+    pub(super) target: f64,
+    pub(super) groups: Vec<PredictedGroup>,
+    pub(super) loan: Rc<Loan>,
 }
 
 impl Simulation {
-    /// The bounds the claim is tested at, and the level of each test.
-    fn shape(&self) -> (&[Bound], f64) {
+    pub(super) fn stat(&self) -> Statistic {
         match &self.model {
-            Model::Fixed(plan) => (&plan.bounds, plan.level),
-            Model::Staged(plan) => (&plan.bounds, plan.level),
+            Model::Fixed(plan) => plan.stat,
+            Model::Staged(plan, _) => plan.stat,
         }
     }
 
-    /// The power with the true value of the statistic at `mean` in place of `power_at`, from
-    /// the gate's own seed, so each truth draws the same replicates. Only the units' mean
-    /// moves: a re-size still sizes at `power_at`, and no count of clusters changes.
-    fn power_at(&self, mean: f64) -> Result<f64, Error> {
+    /// The bounds the claim is tested at, and the level of each test.
+    pub(super) fn shape(&self) -> (&[Bound], f64) {
+        match &self.model {
+            Model::Fixed(plan) => (&plan.bounds, plan.level),
+            Model::Staged(plan, _) => (&plan.bounds, plan.level),
+        }
+    }
+
+    /// The chance that the plan, cut to the groups `units` names, passes with the units of
+    /// each about the mean given. It runs on the gate's own seed, so the plan uncut draws the
+    /// same replicates at each truth. Only the units' mean moves: a re-size still sizes at
+    /// `power_at`, a group keeps its target, and no count of clusters changes.
+    pub(super) fn chance(&self, units: &[(usize, f64)]) -> Result<f64, Error> {
         match &self.model {
             Model::Fixed(plan) => {
-                let mut plan = plan.clone();
-                for s in &mut plan.strata {
-                    s.unit_mean = unit_mean(plan.stat, mean, s.sd);
-                }
+                let strata = (units.iter())
+                    .map(|&(i, unit_mean)| Stratum {
+                        unit_mean,
+                        ..plan.strata[i].clone()
+                    })
+                    .collect();
+                let plan = Plan {
+                    strata,
+                    ..plan.clone()
+                };
                 simulate(&plan, REPS, &mut Rng::from_seed(self.seed))
             }
-            Model::Staged(plan) => {
-                let mut plan = plan.clone();
-                for s in &mut plan.strata {
-                    s.unit_mean = unit_mean(plan.stat, mean, s.sd);
-                }
-                staged(&plan, REPS, self.seed)
+            Model::Staged(plan, tables) => {
+                let strata = (units.iter())
+                    .map(|&(i, unit_mean)| StagedStratum {
+                        unit_mean,
+                        ..plan.strata[i].clone()
+                    })
+                    .collect();
+                let plan = Staged {
+                    strata,
+                    ..plan.clone()
+                };
+                let keep: Vec<usize> = units.iter().map(|&(i, _)| i).collect();
+                staged_on(&plan, &tables.only(&keep), REPS, self.seed)
             }
         }
+    }
+
+    /// The mean of the units of group `i` that puts the statistic at `at`.
+    pub(super) fn units_at(&self, i: usize, at: f64) -> (usize, f64) {
+        (i, unit_mean(self.stat(), at, self.groups[i].sd))
+    }
+
+    /// The power with the true value of the statistic at `mean` in place of `power_at`.
+    fn power_at(&self, mean: f64) -> Result<f64, Error> {
+        let all: Vec<_> = (0..self.groups.len())
+            .map(|i| self.units_at(i, mean))
+            .collect();
+        self.chance(&all)
+    }
+
+    /// The power each group needs on its own for `design.power` in all of them.
+    pub(super) fn target_each(&self) -> f64 {
+        self.target.powf(1.0 / self.groups.len() as f64)
+    }
+
+    /// The clusters group `i` needs at `power_at` for `target_each`, when its cluster
+    /// observations have sd `s` and the test reads them by `stat`, a mean. Its confirmation
+    /// clusters repeat in order up to the count; `None` when [`CAP`] do not reach it.
+    pub(super) fn size(
+        &self,
+        i: usize,
+        s: f64,
+        stat: Statistic,
+        seed: [u8; 32],
+    ) -> Result<Option<u32>, Error> {
+        let (bounds, level) = self.shape();
+        let plan = Plan {
+            stat,
+            bounds: bounds.to_vec(),
+            strata: vec![],
+            level,
+        };
+        let sizes = &self.groups[i].clusters;
+        resize_count(
+            &plan,
+            sizes,
+            s,
+            self.at,
+            self.target_each(),
+            REPS,
+            seed,
+            CAP,
+        )
     }
 
     /// One [`Curve`] per margin, in the order of the claim's bounds.
@@ -1318,6 +1398,19 @@ impl Simulation {
                 })
             })
             .collect()
+    }
+}
+
+/// Why the simulation refused its plan, as a diagnostic prints it.
+pub(super) fn fault(e: Error) -> String {
+    match e {
+        Error::Parameter("work") => {
+            format!(
+                "it would draw more than {} million values",
+                WORK / 1_000_000
+            )
+        }
+        e => e.to_string(),
     }
 }
 
@@ -1385,16 +1478,11 @@ fn gate(spec: &Value, ctx: &CheckCtx, h: &Value, design: (f64, f64, u64)) -> Opt
         }
         Some(_) => return None,
     };
-    let Some(Lookup::Found(groups)) = estimates_of(spec, h, ctx) else {
-        return None;
-    };
+    let loan = Rc::new(loan(spec, h, ctx)?.ok()?);
     let level = stream_level * sized.share;
     let confirmation = clusters_of(spec, ctx, "confirmation", per);
-    let groups: Vec<(StratumInput, Vec<u32>)> = (groups.into_iter())
-        .map(|g| {
-            let first = units_in(&confirmation, &g.stratum);
-            (g, first)
-        })
+    let groups: Vec<(&StratumInput, Vec<u32>)> = (loan.groups.iter())
+        .map(|g| (&g.input, units_in(&confirmation, &g.input.stratum)))
         .collect();
     if !resized && matches!(sized.stat, Statistic::Mean { .. }) {
         let short: Vec<(String, u64, u64)> = (groups.iter())
@@ -1433,7 +1521,7 @@ fn gate(spec: &Value, ctx: &CheckCtx, h: &Value, design: (f64, f64, u64)) -> Opt
             reserve: units_in(&reserve, &g.stratum),
         })
         .collect();
-    let (found, model) = if resized {
+    let found = if resized {
         let strata: Vec<StagedStratum> = (groups.iter())
             .map(|(g, first)| StagedStratum {
                 first: first.clone(),
@@ -1454,8 +1542,10 @@ fn gate(spec: &Value, ctx: &CheckCtx, h: &Value, design: (f64, f64, u64)) -> Opt
             strata,
             level,
         };
-        let found = staged(&plan, REPS, seed).map(|power| (power, None));
-        (found, Model::Staged(plan))
+        tables(&plan, REPS, seed).and_then(|t| {
+            let power = staged_on(&plan, &t, REPS, seed)?;
+            Ok((power, None, Model::Staged(plan, t)))
+        })
     } else {
         let strata = (groups.iter())
             .map(|(g, sizes)| Stratum {
@@ -1471,23 +1561,18 @@ fn gate(spec: &Value, ctx: &CheckCtx, h: &Value, design: (f64, f64, u64)) -> Opt
             strata,
             level,
         };
-        let found = simulate(&plan, REPS, &mut Rng::from_seed(seed)).and_then(|power| {
+        simulate(&plan, REPS, &mut Rng::from_seed(seed)).and_then(|power| {
             let needed = if power < target {
                 clusters_needed(&plan, target, REPS, seed, CAP)?
             } else {
                 None
             };
-            Ok((power, needed))
-        });
-        (found, Model::Fixed(plan))
+            Ok((power, needed, Model::Fixed(plan)))
+        })
     };
     Some(match found {
-        Err(Error::Parameter("work")) => Gate::Fault(format!(
-            "it would draw more than {} million values",
-            WORK / 1_000_000
-        )),
-        Err(e) => Gate::Fault(e.to_string()),
-        Ok((power, needed)) => Gate::Simulated(
+        Err(e) => Gate::Fault(fault(e)),
+        Ok((power, needed, model)) => Gate::Simulated(
             Power {
                 hypothesis: shown_id(id).to_string(),
                 power,
@@ -1507,7 +1592,9 @@ fn gate(spec: &Value, ctx: &CheckCtx, h: &Value, design: (f64, f64, u64)) -> Opt
                 seed,
                 share: sized.share,
                 at: sized.at,
+                target,
                 groups: predicted,
+                loan: loan.clone(),
             }),
         ),
     })
@@ -1569,7 +1656,12 @@ fn inside_range(h: &Value, margins: &[f64]) -> bool {
 /// read counts on its own. An input with no units is not counted: E-UNT-001 reports it.
 /// Confirmation clusters come in spec order; reserve clusters in the order the schedule runs
 /// them: by stratum, then pin, then path.
-fn clusters_of<'a>(spec: &'a Value, ctx: &CheckCtx, of: &str, per: u64) -> Vec<(&'a str, u32)> {
+pub(super) fn clusters_of<'a>(
+    spec: &'a Value,
+    ctx: &CheckCtx,
+    of: &str,
+    per: u64,
+) -> Vec<(&'a str, u32)> {
     let mut seen = Seen::default();
     let mut clusters = vec![];
     for (_, input) in nodes(spec, "inputs[*]") {
@@ -1595,6 +1687,13 @@ fn clusters_of<'a>(spec: &'a Value, ctx: &CheckCtx, of: &str, per: u64) -> Vec<(
     (clusters.into_iter())
         .map(|(stratum, _, units)| (stratum, units))
         .collect()
+}
+
+/// `design.units_per_cluster`; 1 when it is unusable.
+pub(super) fn planned_units(spec: &Value) -> u64 {
+    (val(spec, "design.units_per_cluster").and_then(Value::as_u64))
+        .filter(|m| *m >= 1)
+        .unwrap_or(1)
 }
 
 /// The units of each of `clusters` (`clusters_of`) in `stratum`; every one for the pooled
@@ -1709,38 +1808,46 @@ pub struct Picked {
     pub record: String,
 }
 
-/// The condition that study `from` selected, from its `selection` record. The study must have
-/// finished.
-pub fn selected_by(ctx: &CheckCtx, from: &str) -> Taken<Picked> {
+/// The records of a finished study: all of them, and its results, which follow its analysis
+/// record.
+pub(super) struct Finished {
+    all: Vec<Record>,
+    pub(super) results: Vec<Record>,
+}
+
+/// The records of study `from` once it has finished.
+pub(super) fn finished(ctx: &CheckCtx, from: &str) -> Taken<Finished> {
     let read = ctx.records.study(from).and_then(|all| {
         let state = StudyState::of(all.clone(), |log, slot| {
             ctx.records.stream_closed(log, from, slot)
         })?;
-        Ok((all, state))
+        Ok((all.unwrap_or_default(), state))
     });
-    let (all, state) = match read {
-        Err(e) => {
-            return Taken::Refused(format!(
-                "The box cannot read the records of study {from}: {e}."
-            ));
-        }
-        Ok(read) => read,
+    match read {
+        Err(e) => Taken::Refused(format!(
+            "The box cannot read the records of study {from}: {e}."
+        )),
+        Ok((_, StudyState::NotRegistered)) => Taken::Pending(waits(from, "not registered")),
+        Ok((_, StudyState::NotFinished)) => Taken::Pending(waits(from, "not finished")),
+        Ok((all, StudyState::Finished(results))) => Taken::Found(Finished { all, results }),
+    }
+}
+
+/// The condition that study `from` selected, from its `selection` record. The study must have
+/// finished.
+pub fn selected_by(ctx: &CheckCtx, from: &str) -> Taken<Picked> {
+    let study = match finished(ctx, from) {
+        Taken::Found(study) => study,
+        Taken::Pending(why) => return Taken::Pending(why),
+        Taken::Refused(why) => return Taken::Refused(why),
     };
-    match state {
-        StudyState::NotRegistered => Taken::Pending(waits(from, "not registered")),
-        StudyState::NotFinished => Taken::Pending(waits(from, "not finished")),
-        StudyState::Finished(_) => {
-            // The selection record precedes the analysis record, so it is not among the
-            // records `Finished` holds.
-            let found = all.into_iter().flatten().find_map(|r| {
-                let s = Selection::of(&r)?;
-                Some((s.selected, records::hash(&r)))
-            });
-            match found {
-                Some((selected, record)) => Taken::Found(Picked { selected, record }),
-                None => Taken::Refused(format!("Study {from} recorded no selection.")),
-            }
-        }
+    let found = study.all.iter().find_map(|r| {
+        let s = Selection::of(r)?;
+        Some((s.selected, records::hash(r)))
+    });
+    match found {
+        Some((selected, record)) => Taken::Found(Picked { selected, record }),
+        None => Taken::Refused(format!("Study {from} recorded no selection.")),
     }
 }
 
@@ -1899,42 +2006,68 @@ struct Concrete<'a> {
     key: String,
 }
 
+/// What one contrast borrowed in one group: the clusters and units of the estimate, and its
+/// mean, variance and icc, or those of its refit where the clip moved a value. An icc below 0
+/// counts as 0.
+pub(super) struct Lent {
+    /// The candidate the contrast takes as the pick.
+    pub(super) pick: Option<String>,
+    /// The estimate is the pooled one, for a group that is a stratum.
+    pub(super) pooled: bool,
+    pub(super) mean: f64,
+    pub(super) var: f64,
+    pub(super) icc: f64,
+    pub(super) clusters: u64,
+    pub(super) units: u64,
+    /// The unit values before the clip; empty for a quantile claim, which reads none.
+    pub(super) values: Vec<f64>,
+}
+
+/// One group: the pair the gate sizes with, what each contrast lent, in the order of the
+/// contrasts, and the places in `lent` that the sd and the icc came from.
+pub(super) struct LentGroup {
+    pub(super) input: StratumInput,
+    pub(super) lent: Vec<Lent>,
+    pub(super) sd_from: usize,
+    pub(super) icc_from: usize,
+}
+
+/// What a hypothesis borrows from study `from`. `source` is there for a mean claim.
+pub(super) struct Loan {
+    pub(super) from: String,
+    pub(super) groups: Vec<LentGroup>,
+    pub(super) source: Option<Source>,
+}
+
 /// `estimate_inputs`, with `None` when a generic, shape or stage rule reports the hypothesis or
 /// its reference, or a param reference leaves the contrast's key unknown, so the rules that read
 /// estimates skip it. A study that has not finished is pending whatever the key.
 fn estimates_of(spec: &Value, hyp: &Value, ctx: &CheckCtx) -> Option<Lookup> {
+    Some(match loan(spec, hyp, ctx)? {
+        Ok(loan) => Lookup::Found(loan.groups.into_iter().map(|g| g.input).collect()),
+        Err(why) => why,
+    })
+}
+
+/// `estimates_of` with all that each contrast lent. `Err` is never `Found`.
+fn loan(spec: &Value, hyp: &Value, ctx: &CheckCtx) -> Option<Result<Loan, Lookup>> {
+    let missing = |why: String| Some(Err(Lookup::Missing(why)));
     let Some(reference) = hyp.get("estimates") else {
-        return Some(Lookup::Missing("The hypothesis names no study.".into()));
+        return missing("The hypothesis names no study.".into());
     };
     let from = study_ref(spec, reference)?;
     let statistic = hyp.get("statistic").and_then(mean_range);
-    let log = ctx.records.study(from);
-    // Only a mean claim reads the records again (`Source`).
-    let kept = match (&statistic, &log) {
-        (Some(Ok(Some(_))), Ok(Some(all))) => all.clone(),
-        _ => vec![],
-    };
-    let state = log.and_then(|all| {
-        StudyState::of(all, |log, slot| ctx.records.stream_closed(log, from, slot))
-    });
-    let records = match state {
-        Err(e) => {
-            return Some(Lookup::Missing(format!(
-                "The box cannot read the records of study {from}: {e}."
-            )));
-        }
-        Ok(StudyState::NotRegistered) => {
-            return Some(Lookup::Pending(waits(from, "not registered")));
-        }
-        Ok(StudyState::NotFinished) => return Some(Lookup::Pending(waits(from, "not finished"))),
-        Ok(StudyState::Finished(records)) => records,
+    let study = match finished(ctx, from) {
+        Taken::Refused(why) => return missing(why),
+        Taken::Pending(why) => return Some(Err(Lookup::Pending(why))),
+        Taken::Found(study) => study,
     };
     let contrasts = contrasts(spec, hyp, ctx)?;
     let groups = groups_of(hyp)?;
     let unreadable = |why: String| {
-        Some(Lookup::Missing(format!(
+        missing(format!(
             "The box cannot read the unit values of study {from} again: {why}."
-        )))
+        ))
     };
     let source = match statistic {
         Some(Err(())) => return None,
@@ -1942,20 +2075,17 @@ fn estimates_of(spec: &Value, hyp: &Value, ctx: &CheckCtx) -> Option<Lookup> {
         Some(Ok(Some(clip))) => {
             let read = (ctx.records.spec(from))
                 .and_then(|text| text.ok_or_else(|| "it holds no plan of the study".into()))
-                .and_then(|text| Source::read(&text, &kept, None));
+                .and_then(|text| Source::read(&text, &study.all, None));
             match read {
                 Ok(source) => Some((source, clip)),
                 Err(why) => return unreadable(why),
             }
         }
     };
-    let estimates: Vec<(String, Estimate)> = records
-        .iter()
+    let estimates: Vec<(String, Estimate)> = (study.results.iter())
         .filter_map(|r| Some((records::hash(r), Estimate::of(r)?)))
         .collect();
-    let per = (val(spec, "design.units_per_cluster").and_then(Value::as_u64))
-        .filter(|m| *m >= 1)
-        .unwrap_or(1);
+    let per = planned_units(spec);
     let confirmation = clusters_of(spec, ctx, "confirmation", per);
     let quantile = matches!(statistic, Some(Ok(None)));
     let mut out = Vec::new();
@@ -1972,6 +2102,7 @@ fn estimates_of(spec: &Value, hyp: &Value, ctx: &CheckCtx) -> Option<Lookup> {
             pooled: false,
             records: vec![],
         };
+        let (mut lent, mut sd_from, mut icc_from) = (vec![], 0, 0);
         for c in &contrasts {
             let pick = c
                 .pick
@@ -1991,32 +2122,29 @@ fn estimates_of(spec: &Value, hyp: &Value, ctx: &CheckCtx) -> Option<Lookup> {
             });
             let Some((group, all)) = found else {
                 if let Some(group) = [stratum, ""].into_iter().find(|g| !matching(g).is_empty()) {
-                    return Some(Lookup::Missing(format!(
+                    return missing(format!(
                         "Study {from}'s estimate of this contrast{pick} in {} has no icc, or no variance above 0.",
                         group_name(group)
-                    )));
+                    ));
                 }
-                let wanted = if stratum.is_empty() {
-                    group_name("")
-                } else {
-                    format!("{} or the pooled group", group_name(stratum))
-                };
-                return Some(Lookup::Missing(format!(
-                    "Study {from} has no estimate of this contrast{pick} in {wanted}."
-                )));
+                return missing(format!(
+                    "Study {from} has no estimate of this contrast{pick} in {}.",
+                    groups_read(stratum)
+                ));
             };
-            input.pooled |= group != stratum;
+            let pooled = group != stratum;
+            input.pooled |= pooled;
             let e = &all[0].1;
             if all.iter().any(|(_, x)| x.var != e.var || x.icc != e.icc) {
-                return Some(Lookup::Missing(format!(
+                return missing(format!(
                     "Study {from} holds {} estimates of this contrast{pick} in {}, with different variances or iccs.",
                     all.len(),
                     group_name(group)
-                )));
+                ));
             }
-            let stored = (e.var, e.icc.unwrap_or_default());
-            let (var, icc) = match &source {
-                None => stored,
+            let stored = (e.mean, e.var, e.icc.unwrap_or_default());
+            let ((mean, var, icc), values) = match &source {
+                None => (stored, vec![]),
                 Some((s, clip)) => {
                     let r = match s.refit(&e.hypothesis, group, *clip) {
                         Ok(r) => r,
@@ -2027,37 +2155,68 @@ fn estimates_of(spec: &Value, hyp: &Value, ctx: &CheckCtx) -> Option<Lookup> {
                     if (r.clusters, r.units) != (e.clusters, e.units)
                         || (r.clipped && raw != Some((e.var, e.icc)))
                     {
-                        return Some(Lookup::Missing(format!(
+                        return missing(format!(
                             "Study {from}'s rows do not give back its estimate of this contrast{pick} in {}.",
                             group_name(group)
-                        )));
+                        ));
                     }
+                    let refitted = r.fit.and_then(|f| {
+                        let (var, icc) = usable(f.var, f.icc)?;
+                        Some((f.mean, var, icc))
+                    });
                     if !r.clipped {
-                        stored
-                    } else if let Some(pair) = r.fit.and_then(|f| usable(f.var, f.icc)) {
-                        pair
+                        (stored, r.values)
+                    } else if let Some(fit) = refitted {
+                        (fit, r.values)
                     } else {
-                        return Some(Lookup::Missing(format!(
+                        return missing(format!(
                             "Study {from}'s unit values of this contrast{pick} in {}, clipped to the statistic's range, give no icc, or no variance above 0. A range that every value lies past leaves no spread: widen it, or borrow from another study.",
                             group_name(group)
-                        )));
+                        ));
                     }
                 }
             };
             // Every usable pair spreads above 0, so the first candidate always replaces (0, 0).
-            let pair = (var.sqrt(), icc.max(0.0));
-            if quantile {
-                (input.sd, input.icc) = (input.sd.max(pair.0), input.icc.max(pair.1));
-            } else if spread(pair) > spread((input.sd, input.icc)) {
-                (input.sd, input.icc) = pair;
+            let icc = icc.max(0.0);
+            let pair = (var.sqrt(), icc);
+            let (sd_wins, icc_wins) = if quantile {
+                (pair.0 > input.sd, pair.1 > input.icc)
+            } else {
+                let wider = spread(pair) > spread((input.sd, input.icc));
+                (wider, wider)
+            };
+            if sd_wins {
+                (input.sd, sd_from) = (pair.0, lent.len());
             }
+            if icc_wins {
+                (input.icc, icc_from) = (pair.1, lent.len());
+            }
+            lent.push(Lent {
+                pick: c.pick.map(str::to_string),
+                pooled,
+                mean,
+                var,
+                icc,
+                clusters: e.clusters,
+                units: e.units,
+                values,
+            });
             input
                 .records
                 .extend(all.iter().map(|(hash, _)| hash.clone()));
         }
-        out.push(input);
+        out.push(LentGroup {
+            input,
+            lent,
+            sd_from,
+            icc_from,
+        });
     }
-    Some(Lookup::Found(out))
+    Some(Ok(Loan {
+        from: from.into(),
+        groups: out,
+        source: source.map(|(s, _)| s),
+    }))
 }
 
 /// A variance and icc the gate can size from: an icc, and a variance above 0.
@@ -2070,11 +2229,19 @@ fn waits(study: &str, state: &str) -> String {
 }
 
 /// A group as a diagnostic names it: `stratum <name>`, or `the pooled group`.
-fn group_name(stratum: &str) -> String {
+pub(super) fn group_name(stratum: &str) -> String {
     if stratum.is_empty() {
         "the pooled group".into()
     } else {
         format!("stratum {}", shown(stratum))
+    }
+}
+
+/// The groups an estimate for `stratum` may come from, as a diagnostic names them.
+pub(super) fn groups_read(stratum: &str) -> String {
+    match stratum {
+        "" => group_name(""),
+        s => format!("{} or the pooled group", group_name(s)),
     }
 }
 
@@ -2093,7 +2260,7 @@ fn group_subject(stratum: &str) -> String {
 }
 
 /// A name read from the spec, as a diagnostic may print it.
-fn shown(name: &str) -> &str {
+pub(super) fn shown(name: &str) -> &str {
     if safe_key(name) { name } else { "<name>" }
 }
 
@@ -2109,7 +2276,7 @@ pub fn waited_on<'a>(spec: &'a Value, path: &str) -> Option<&'a str> {
 
 /// The study an `estimates` table names. `None` when it is not a table, its `from` is not a
 /// study id, or it names this study: the generic rules and E-REF-002 report those.
-fn study_ref<'a>(spec: &Value, reference: &'a Value) -> Option<&'a str> {
+pub(super) fn study_ref<'a>(spec: &Value, reference: &'a Value) -> Option<&'a str> {
     let from = reference.get("from")?.as_str()?;
     (is_study_id(from) && Some(from) != text(spec, "study.id")).then_some(from)
 }
@@ -2127,16 +2294,20 @@ fn groups_of(hyp: &Value) -> Option<Vec<&str>> {
     Some(if names.is_empty() { vec![""] } else { names })
 }
 
+/// The outcome the hypothesis names.
+pub(super) fn outcome_of(spec: &Value, hyp: &Value) -> Option<Outcome> {
+    let id = hyp.get("outcome")?.as_str()?;
+    (nodes(spec, "outcomes[*]").into_iter())
+        .find(|(_, o)| o.get("id").and_then(Value::as_str) == Some(id))
+        .and_then(|(_, o)| serde_json::from_value(o.clone()).ok())
+}
+
 /// The contrasts a hypothesis stands for, each with its key, against the plan's reference
 /// with its params: one, or with `selected` one per candidate of the selection stage. `None`
 /// when the reference, its outcome, a weight, a term or a candidate is one that E-REF-001,
 /// `hypothesis-shape`, `condition-declared` or `param-shape` refuses.
 fn contrasts<'a>(spec: &'a Value, hyp: &'a Value, ctx: &CheckCtx) -> Option<Vec<Concrete<'a>>> {
-    let id = hyp.get("outcome")?.as_str()?;
-    let outcome = nodes(spec, "outcomes[*]")
-        .into_iter()
-        .find(|(_, o)| o.get("id").and_then(Value::as_str) == Some(id))
-        .and_then(|(_, o)| serde_json::from_value::<Outcome>(o.clone()).ok())?;
+    let outcome = outcome_of(spec, hyp)?;
     let reference = text(spec, "design.reference")?;
     let reference = (reference.to_string(), params_of(spec, ctx, reference)?);
     let repeats = match val(spec, "design.repeats") {
@@ -2692,6 +2863,21 @@ fn selection_stage(spec: &Value, _: &CheckCtx, pat: &str) -> Vec<Hit> {
     }
 }
 
+/// W-SEL-001 at `<h>.contrast`: the hypothesis claims two or more strata on `selected`, and the
+/// selection rule ranks the candidates over all strata at once.
+fn selection_pooled(spec: &Value, _: &CheckCtx, pat: &str) -> Vec<Hit> {
+    let rule = serde_json::from_value(spec["design"]["selection"]["rule"].clone());
+    let pools = match rule {
+        Ok(SelectionRule::BestMean) => true,
+        Err(_) => false,
+    };
+    flag_child(spec, pat, |h, contrast| {
+        let strata: BTreeSet<&str> = groups_of(h).into_iter().flatten().collect();
+        let selected = contrast.is_some_and(|c| c.get(SELECTED).is_some());
+        pools && has_claim(h) && strata.len() >= 2 && selected
+    })
+}
+
 // ---- reserve inputs and the re-size ----
 
 /// E-RSV-001 at `inputs[*].role`: a reserve input, and no `design.resize`. E-RSV-002 at
@@ -3085,13 +3271,18 @@ pub struct BasisValue {
     pub entry: Option<BasisEntry>,
 }
 
-/// The kind, source and date of an entry, as written. A key that is absent or no string reads
-/// as "". `from` and `hypothesis` are left out.
+/// The keys of an entry, as written, without `of`. A kind, source or date that is absent or no
+/// string reads as "".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BasisEntry {
     pub kind: String,
     pub source: String,
     pub date: String,
+    /// The study a `data` entry names, and its hypothesis.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hypothesis: Option<String>,
 }
 
 /// The rule check whose targets are the paths that take a basis.
@@ -3118,11 +3309,13 @@ fn basis_at(spec: &Value, pat: &str) -> Vec<BasisValue> {
         let entry = (list(spec, "basis").into_iter().flatten())
             .find(|e| e.get("of").and_then(Value::as_str) == Some(&of))
             .map(|e| {
-                let text = |key| e.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+                let text = |key| Some(e.get(key)?.as_str()?.to_string());
                 BasisEntry {
-                    kind: text("kind"),
-                    source: text("source"),
-                    date: text("date"),
+                    kind: text("kind").unwrap_or_default(),
+                    source: text("source").unwrap_or_default(),
+                    date: text("date").unwrap_or_default(),
+                    from: text("from"),
+                    hypothesis: text("hypothesis"),
                 }
             });
         out.push(BasisValue {
